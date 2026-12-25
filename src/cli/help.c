@@ -23,7 +23,7 @@ void cchd_print_concise_help(const char *program_name) {
   printf("       %s init <template> [filename]\n\n", program_name);
 
   printf("cchd processes Claude Code hook events through custom servers to\n");
-  printf("allow, block, or modify operations before they execute.\n\n");
+  printf("allow, block, or ask about operations before they execute.\n\n");
 
   printf("Commands:\n");
   printf("  init      Initialize a new hook server from a template\n\n");
@@ -75,10 +75,11 @@ void cchd_print_verbose_usage(const char *program_name) {
   printf("  --timeout MS          Request timeout (default: %dms)\n",
          DEFAULT_TIMEOUT_MS);
   printf(
-      "  --fail-open           Allow if server unavailable (default: block)\n");
+      "  --fail-open           Allow if the server gives no usable answer\n"
+      "                        (default: block)\n");
   printf("  --api-key KEY         API key for authentication\n");
-  printf("  --json                Output JSON format\n");
-  printf("  --plain               Plain output for scripts\n");
+  printf("  --json                JSON status for scripts, not for hooks\n");
+  printf("  --plain               Plain output for scripts, not for hooks\n");
   printf("  --no-color            Disable colors\n");
   printf("  --version             Show version information\n\n");
 
@@ -93,10 +94,13 @@ void cchd_print_verbose_usage(const char *program_name) {
   printf("     $ bun %s     # TypeScript\n", CCHD_TEMPLATE_TYPESCRIPT);
   printf("     $ go run %s          # Go\n\n", CCHD_TEMPLATE_GO);
 
-  printf("  3. Configure Claude to use http://localhost:8080/hook\n\n");
+  printf("  3. Add cchd to \"hooks\" in Claude's settings.json, see\n");
+  printf("     https://github.com/sammyjoyce/cchd#claude-settings\n\n");
 
-  printf("  4. Test: echo '{\"hook_event_name\":\"PreToolUse\"}' | %s\n\n",
-         program_name);
+  printf(
+      "  4. Test: echo '{\"hook_event_name\":\"PreToolUse\","
+      "\"session_id\":\"test\"}' | %s\n\n",
+      program_name);
 
   printf("%sSERVER RESPONSE FORMAT%s\n", bold, reset);
   printf("  {\"decision\": \"allow\"}                    # Allow operation\n");
@@ -104,8 +108,16 @@ void cchd_print_verbose_usage(const char *program_name) {
       "  {\"decision\": \"block\", \"reason\": \"...\"}    # Block with "
       "reason\n");
   printf(
-      "  {\"decision\": \"modify\", \"modified_data\": {...}}  # Modify "
-      "data\n\n");
+      "  {\"hookSpecificOutput\": {\"permissionDecision\": \"ask\"}}  # Ask "
+      "the user\n");
+  printf(
+      "  {\"decision\": \"modify\", \"modified_data\": {...}}  # Only "
+      "printed, Claude Code ignores it\n\n");
+
+  printf("%sEXIT CODES%s\n", bold, reset);
+  printf("  0  Go on. For \"ask\", the JSON on stdout makes Claude Code ask\n");
+  printf("  2  Block. Also when the server gives no usable answer\n");
+  printf("  Any other code is an error that doesn't block\n\n");
 
   printf("Docs & Templates: https://github.com/sammyjoyce/cchd\n");
 }

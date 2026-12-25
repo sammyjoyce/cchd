@@ -48,7 +48,6 @@ interface HookResponse {
     hookEventName: string;
     permissionDecision?: string;
     permissionDecisionReason?: string;
-    additionalContext?: string;
   };
   timestamp: string;
 }
@@ -83,8 +82,8 @@ function handlePreToolUse(event: CloudEvent): HookResponse {
     // Option 1: Modern permission control (preferred)
     // hookSpecificOutput: {
     //   hookEventName: "PreToolUse",
-    //   permissionDecision: "allow", // or "deny" or "ask"
-    //   permissionDecisionReason: "Command is safe"
+    //   permissionDecision: "deny", // or "ask". "allow" leaves it to Claude Code's own rules
+    //   permissionDecisionReason: "Dangerous command detected"
     // },
     // Option 2: Legacy format
     // decision: "block",
@@ -130,12 +129,7 @@ function handleUserPromptSubmit(event: CloudEvent): HookResponse {
 
   return {
     version: "1.0",
-    // Option 1: Add additional context (v1.0.59+)
-    // hookSpecificOutput: {
-    //   hookEventName: "UserPromptSubmit",
-    //   additionalContext: "Remember to follow security guidelines"
-    // },
-    // Option 2: Block the prompt
+    // Block the prompt
     // decision: "block",
     // reason: "Prompt contains sensitive information",
     timestamp: new Date().toISOString(),
@@ -163,21 +157,22 @@ function handleNotification(event: CloudEvent): HookResponse {
 }
 
 function handleStop(event: CloudEvent): HookResponse {
-  // Extract stop information: Stop events signal Claude Code is terminating,
-  // providing an opportunity for graceful cleanup.
+  // Extract stop information: Stop events come after every answer, not only
+  // at the end of a session.
   const stopHookActive = event.data.stop_hook_active || false;
   const sessionId = event.sessionid || "";
 
   console.log(`[Stop] Session: ${sessionId}`);
   console.log(`  Stop Hook Active: ${stopHookActive}`);
 
-  // Add cleanup logic here: Save session state, close connections, or
-  // notify external systems about the shutdown.
+  // Add your logic here: Save session state or notify external systems.
 
   return {
     version: "1.0",
+    // Makes Claude keep working on "reason". Don't do it again while
+    // stop_hook_active is true, or Claude never stops.
     // decision: "block",
-    // reason: "Cleanup required",
+    // reason: "Run the tests first",
     timestamp: new Date().toISOString(),
   };
 }

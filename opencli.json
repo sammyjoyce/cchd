@@ -3,7 +3,7 @@
   "info": {
     "title": "Claude Code Hooks Dispatcher",
     "description": "A lightweight bridge between Claude Code hooks and custom HTTP servers. Designed for safety, performance, and developer experience.",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "contact": {
       "name": "Sam Joyce",
       "url": "https://github.com/sammyjoyce/cchd"
@@ -74,7 +74,7 @@
       "required": false,
       "aliases": [],
       "arguments": [],
-      "description": "Allow operations if server is unavailable (default: fail-closed)"
+      "description": "Go on when the server gives no usable answer (default: block)"
     },
     {
       "name": "quiet",
@@ -113,14 +113,14 @@
       "required": false,
       "aliases": [],
       "arguments": [],
-      "description": "Output in JSON format"
+      "description": "Print cchd's own status as JSON. For scripts: Claude Code can't read it, so \"ask\" blocks"
     },
     {
       "name": "plain",
       "required": false,
       "aliases": [],
       "arguments": [],
-      "description": "Output in plain text format"
+      "description": "Print only the event or modified_data. For scripts: \"ask\" blocks"
     },
     {
       "name": "no-color",
@@ -172,21 +172,21 @@
   "exitCodes": [
     {
       "code": 0,
-      "description": "Success - operation allowed or modified"
+      "description": "Go on - allowed, or the JSON on stdout tells Claude Code what to do (ask, PermissionRequest deny, continue false on Stop)"
     },
     {
       "code": 1,
-      "description": "Failure - operation blocked or error occurred"
+      "description": "The init command failed"
     },
     {
       "code": 2,
-      "description": "Ask - user approval required (PreToolUse hooks only)"
+      "description": "Block - the server said block, deny or continue false, or cchd got no usable answer and --fail-open is not set"
     }
   ],
   "examples": [
     "echo '{\"session_id\":\"test123\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}' | cchd",
     "echo '{\"session_id\":\"test123\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}' | cchd --server http://localhost:8080/hook",
-    "echo '{\"session_id\":\"test123\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}' | cchd --timeout 10000 --fail-closed"
+    "echo '{\"session_id\":\"test123\",\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}' | cchd --timeout 10000 --fail-open"
   ],
   "interactive": false,
   "metadata": [
@@ -204,8 +204,8 @@
       "value": {
         "type": "stdout",
         "format": "json",
-        "description": "Outputs original or modified JSON to stdout",
-        "behavior": "Echoes input unless server provides modified_data or suppressOutput is true"
+        "description": "Outputs the decision for Claude Code, or the original or modified JSON, to stdout",
+        "behavior": "Prints Claude Code's hook JSON for block, ask and continue false. Otherwise echoes the input, or modified_data, unless suppressOutput is true. Claude Code ignores modified_data"
       }
     },
     {

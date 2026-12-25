@@ -66,18 +66,16 @@ type Response struct {
 }
 
 // HookSpecificOutput for modern hook responses (v1.0.59+): This provides
-// fine-grained control over permissions and allows hooks to inject additional
-// context into Claude's decision-making process.
+// fine-grained control over permissions.
 type HookSpecificOutput struct {
 	HookEventName            string `json:"hookEventName"`
 	PermissionDecision       string `json:"permissionDecision,omitempty"`
 	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
-	AdditionalContext        string `json:"additionalContext,omitempty"`
 }
 
 // Handler functions for each event type: These functions contain the core
 // business logic for processing hook events. Customize these functions to
-// implement your specific security policies, logging, or modifications.
+// implement your specific security policies or logging.
 
 func handlePreToolUse(event CloudEvent) Response {
 	// Extract tool information from data field: We safely extract fields using
@@ -106,8 +104,8 @@ func handlePreToolUse(event CloudEvent) Response {
 		// Option 1: Modern permission control (preferred)
 		// HookSpecificOutput: &HookSpecificOutput{
 		//     HookEventName:            "PreToolUse",
-		//     PermissionDecision:       "allow", // or "deny" or "ask"
-		//     PermissionDecisionReason: "Command is safe",
+		//     PermissionDecision:       "deny", // or "ask". "allow" leaves it to Claude Code's own rules
+		//     PermissionDecisionReason: "Dangerous command detected",
 		// },
 		// Option 2: Legacy format
 		// Decision: "block",
@@ -153,12 +151,7 @@ func handleUserPromptSubmit(event CloudEvent) Response {
 
 	return Response{
 		Version: "1.0",
-		// Option 1: Add additional context (v1.0.59+)
-		// HookSpecificOutput: &HookSpecificOutput{
-		//     HookEventName:     "UserPromptSubmit",
-		//     AdditionalContext: "Remember to follow security guidelines",
-		// },
-		// Option 2: Block the prompt
+		// Block the prompt
 		// Decision: "block",
 		// Reason: "Prompt contains sensitive information",
 		Timestamp: time.Now().Format(time.RFC3339),
@@ -186,21 +179,23 @@ func handleNotification(event CloudEvent) Response {
 }
 
 func handleStop(event CloudEvent) Response {
-	// Extract stop information: Stop events occur when Claude Code is
-	// terminating, allowing for cleanup or session preservation.
+	// Extract stop information: Stop events come after every answer, not only
+	// at the end of a session.
 	stopHookActive, _ := event.Data["stop_hook_active"].(bool)
 	sessionID := event.SessionID
 
 	fmt.Printf("[Stop] Session: %s\n", sessionID)
 	fmt.Printf("  Stop Hook Active: %v\n", stopHookActive)
 
-	// Add cleanup logic here: Consider saving session state, closing
-	// connections, or notifying external systems of the shutdown.
+	// Add your logic here: Consider saving session state or notifying
+	// external systems.
 
 	return Response{
 		Version: "1.0",
+		// Makes Claude keep working on Reason. Don't do it again while
+		// stop_hook_active is true, or Claude never stops.
 		// Decision: "block",
-		// Reason: "Cleanup required",
+		// Reason: "Run the tests first",
 		Timestamp: time.Now().Format(time.RFC3339),
 	}
 }

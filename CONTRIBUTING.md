@@ -70,14 +70,7 @@ docs(readme): update installation instructions
 
 ### Development Setup
 
-1. **Install Zig** (0.14.1 or later):
-   ```bash
-   # macOS
-   brew install zig
-   
-   # Linux
-   # See https://ziglang.org/download/
-   ```
+1. **Install Zig 0.15.2** from https://ziglang.org/download/. Newer versions don't build cchd, so `brew install zig` is too new.
 
 2. **Clone your fork**:
    ```bash
@@ -122,14 +115,11 @@ zig build test --verbose
 zig build test -Doptimize=Debug
 zig build test -Doptimize=ReleaseSafe
 zig build test -Doptimize=ReleaseFast
-
-# Run specific test
-zig test src/cchd.c
 ```
 
 #### Writing Tests
 
-- Write tests for new functionality in `test.zig`
+- Write tests for new functionality in `test/`, and refer to a new file in the `test` block of `test/main.zig`. Zig skips it otherwise
 - Ensure all existing tests pass
 - Test on multiple platforms if possible
 - Include integration tests for protocol changes
@@ -219,24 +209,27 @@ int process_hook_input(const char* input, size_t len) {
 ```
 cchd/
 ├── src/              # Core implementation
-│   └── cchd.c       # Main dispatcher
-├── examples/         # Example servers
+│   ├── main.c       # Entry point
+│   └── cchd.c       # Older single-file version, not compiled
+├── templates/        # Hook servers for `cchd init`
+├── test/             # Test suite
 ├── build.zig        # Build configuration
-├── test.zig         # Test suite
-└── install-*.sh     # Installation scripts
+└── install           # Installation script
 ```
 
 ## Release Process
 
-Releases are automated through GitHub Actions when tags are pushed:
+Pushing a tag builds the binaries, signs them and creates a **draft** release. Nobody sees it until you publish it. GitHub Actions is switched off in this repository, so switch it on first and off again afterwards.
 
-1. Update version in `build.zig.zon`
-2. Update CHANGELOG.md (if exists)
-3. Create and push a tag:
+1. Set the version: `./.github/workflows/scripts/update-version.sh X.Y.Z`
+2. Write the release note in `docs/releases/vX.Y.Z.md`. The workflow stops without it.
+3. Push to `main`. Run the Release workflow by hand on `main`: that only builds, without the signing key.
+4. Create and push the tag:
    ```bash
-   git tag -a v0.2.0 -m "Release version 0.2.0"
-   git push origin v0.2.0
+   git tag -a vX.Y.Z -m "Release version X.Y.Z"
+   git push origin vX.Y.Z
    ```
+5. Check the draft, then publish it: `gh release edit vX.Y.Z --draft=false --latest`
 
 ## Getting Help
 

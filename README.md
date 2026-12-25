@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/sammyjoyce/cchd)](https://github.com/sammyjoyce/cchd/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![C](https://img.shields.io/badge/C-23-blue.svg)](https://en.wikipedia.org/wiki/C23)
-[![Zig Version](https://img.shields.io/badge/Zig-master-orange.svg)](https://ziglang.org/)
+[![Zig Version](https://img.shields.io/badge/Zig-0.15.2-orange.svg)](https://ziglang.org/)
 
 > The fundamental problem of communication is that of reproducing at one point either exactly or approximately a message selected at another point." — Claude Shannon
 
@@ -27,18 +27,19 @@ curl -sSL https://raw.githubusercontent.com/sammyjoyce/cchd/main/install | bash
 This will:
 
 - Download the latest signed release.
-- Verify signature (if minisign is available) to ensure authenticity.
+- Verify its signature if minisign is installed, and stop if it's wrong.
 - Install to `~/.cchd/bin` to avoid requiring sudo privileges.
 - Configure your shell PATH for immediate availability.
 - Setup `~/.claude/settings.json` with sensible defaults.
+
+There are builds for Linux on x86-64 and for macOS on Apple silicon. On other platforms, build from source.
 
 ### Manual Build from Source
 
 Requirements:
 
-- Zig master branch (install via zvm: https://github.com/tristanisham/zvm). We use master for the latest C23 support.
+- Zig 0.15.2 from https://ziglang.org/download/ (newer versions don't build cchd).
 - libcurl dev headers for HTTP communication.
-- Uses arocc (https://github.com/Vexu/arocc) for C compilation because it provides better C23 compatibility than system compilers.
 
 ```bash
 git clone https://github.com/sammyjoyce/cchd.git
@@ -61,7 +62,7 @@ Test the dispatcher to verify it can process hook events:
 echo '{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}' | cchd
 ```
 
-Note: This will fail with a connection error if no server is running, which is expected. This error confirms the dispatcher is working but has no server to connect to.
+Without a running server this prints a connection error and a `deny`, and exits with 2. That is expected: cchd blocks what it can't check.
 
 ### Initialize a Template
 
@@ -82,10 +83,32 @@ cchd init go
 1. Claude emits hook events to stdin.
 2. cchd reads the event using bounded buffers (preventing memory exhaustion), parses with yyjson (for speed), and transforms to the CloudEvent schema.
 3. Sends the transformed event to your HTTP server with automatic retries and exponential backoff to handle transient failures.
-4. Your server responds with a decision: allow (200, {"decision":"allow"}), block (200, {"decision":"block"}), or modify (200, {"decision":"modify", "modified_data":{...}}). This gives you complete control over Claude's behavior.
-5. cchd enforces the decision by exiting with appropriate codes (0 for allow, 1 for block) and outputs either the original or modified data.
+4. Your server answers with status 200 and a decision, such as `{"decision":"allow"}` or `{"decision":"block","reason":"..."}`.
+5. cchd passes the decision to Claude Code with its exit code and, where needed, JSON on stdout.
 
 Control flow stays with your server - you can batch decisions, check against policy engines, or integrate with existing security infrastructure.
+
+### What each answer does
+
+| Your server answers | Exit code | What happens to a tool call (`PreToolUse`) |
+| :- | :- | :- |
+| `"decision": "allow"` or no decision | 0 | Claude Code applies its own permission rules. It can still ask you or refuse. |
+| `"decision": "block"`, or `"permissionDecision": "deny"` in `hookSpecificOutput` | 2 | It doesn't run. Claude reads your `reason`. |
+| `"permissionDecision": "ask"` in `hookSpecificOutput` | 0 | Claude Code asks you first. With `claude -p` nobody can answer, so it doesn't run. |
+| `"continue": false` | 2 | It doesn't run, and Claude ends its turn. |
+| `"decision": "modify"` | 0 | **It runs unchanged.** cchd prints `modified_data`, but Claude Code doesn't read it. |
+| Nothing usable: no server, another HTTP status, invalid JSON, an unknown decision | 2 | It doesn't run. With `--fail-open` the exit code is 0 and it runs. |
+
+If an answer contains several decisions, the strictest one counts. cchd doesn't pass on other fields, such as `additionalContext` or `updatedInput`.
+
+What blocking means depends on the event. After `PostToolUse` the tool has already run, so Claude only reads the reason. On `Stop` and `SubagentStop` it makes Claude keep working. Events such as `Notification` and `SessionStart` can't be blocked. [Claude Code's documentation](https://code.claude.com/docs/en/hooks#exit-code-2-behavior-per-event) has the full list.
+
+Two kinds of events differ:
+
+- `Stop`, `SubagentStop`, `TaskCompleted` and `TeammateIdle`: cchd doesn't block these when it gets no usable answer, because that would keep Claude working until your server is back. It exits with an error code, which Claude Code reports before it goes on.
+- `PermissionRequest`: Claude Code ignores exit code 2 here, so cchd exits with 0 and prints a JSON `deny`.
+
+Claude Code also goes on after every exit code except 2, for example when cchd isn't installed, crashes or runs into the hook's timeout. To block then too, add [`"onFailure": "block"`](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails) next to `"command": "cchd"` in the settings below (Claude Code 2.1.295 or later).
 
 ## Configuration
 
@@ -234,12 +257,12 @@ Per-hook options allow different servers or settings for each event type. This f
 
 - `--server URL`: HTTP server endpoint (default: http://localhost:8080/hook). Use HTTPS in production.
 - `--timeout MS`: Request timeout in milliseconds (default: 5000). Increase for slower servers.
-- `--fail-open`: Allow operations if server is unavailable (default behavior is fail-closed for security).
+- `--fail-open`: Go on when the server gives no usable answer. By default cchd blocks then (fail-closed).
 - `--api-key KEY`: Set API key for server authentication.
 - `-d, --debug`: Enable debug output to troubleshoot connection issues.
 - `-q, --quiet`: Suppress non-essential output for cleaner logs.
-- `--json`: Output in JSON format for programmatic consumption.
-- `--plain`: Output in plain text format without formatting.
+- `--json`: Print cchd's own status (`allowed`, `blocked` or `ask_user`) as JSON. For scripts, not for hooks: Claude Code can't read it, so "ask" blocks.
+- `--plain`: Print only the event or `modified_data`. Also for scripts, and "ask" blocks here too.
 - `--no-color`: Disable colored output (also respects NO_COLOR environment variable).
 - `--no-input`: Exit immediately without reading input (useful for testing).
 - `--insecure`: Disable SSL certificate verification (use with caution in development only).
@@ -325,15 +348,16 @@ The test suite covers: build verification, failure modes, template servers, resp
 ## Structure
 
 - `src/`: Core implementation.
-  - `cchd.c`: Main dispatcher handling all event processing.
+  - `main.c`: Entry point. `protocol/json.c` reads the server's answer, `io/output.c` turns it into exit code and output.
+  - `cchd.c`: Older single-file version. It isn't compiled.
 - `templates/`: Quick start templates for Python, TypeScript, and Go.
 - `build.zig`: Build configuration using Zig's build system.
-- `test.zig`: Comprehensive test suite with real server integration.
+- `test/`: Test suite. `blocking.zig` checks what Claude Code gets for each server answer.
 - `install`: Universal install script that works across platforms.
 
 ## Requirements
 
-Build requirements: Zig (master branch recommended for best C23 support), C compiler, libcurl-dev (for HTTP).
+Build requirements: Zig 0.15.2 and libcurl-dev (for HTTP).
 
 Runtime requirements: Only libcurl is needed at runtime. yyjson is statically linked to avoid dependency issues.
 

@@ -73,7 +73,8 @@ static void print_init_usage(const char *program_name) {
   printf("%sDESCRIPTION%s\n", bold, reset);
   printf("  Initialize a new hook server from a template.\n");
   printf("  By default, creates the server in .claude/hooks/ directory.\n");
-  printf("  Also updates .claude/settings.json with the hook command.\n\n");
+  printf("  Also writes the hook command to .claude/settings.json. Claude Code\n");
+  printf("  only calls it once you add it to \"hooks\" there.\n\n");
 
   printf("%sTEMPLATES%s\n", bold, reset);
   for (size_t i = 0; i < template_count; i++) {
@@ -492,7 +493,8 @@ cchd_error cchd_handle_init(int argc, char *argv[]) {
   } else if (strcmp(template_name, "go") == 0) {
     printf("  1. Run the server:  go run %s\n", full_path);
   }
-  printf("  2. The hook is already configured in .claude/settings.json\n");
+  printf("  2. Add cchd to \"hooks\" in .claude/settings.json, see\n");
+  printf("     https://github.com/sammyjoyce/cchd#claude-settings\n");
   printf("  3. Customize the handler functions for your needs\n");
 
   cchd_secure_free(full_path, strlen(full_path) + 1);

@@ -43,7 +43,7 @@ PORT = 8080
 # security policies, logging requirements, or data transformations.
 
 async def handle_pre_tool_use(event_data, session_id):
-    """Handle PreToolUse events - decide whether to allow, block, or modify tool usage.
+    """Handle PreToolUse events - let the tool call pass, block it, or ask the user.
     
     This function receives tool execution requests before they run, allowing you to
     inspect inputs and make security decisions. Return appropriate permission values
@@ -70,8 +70,8 @@ async def handle_pre_tool_use(event_data, session_id):
         # Option 1: Modern permission control (preferred)
         # 'hookSpecificOutput': {
         #     'hookEventName': 'PreToolUse',
-        #     'permissionDecision': 'allow',  # or 'deny' or 'ask'
-        #     'permissionDecisionReason': 'Command is safe'
+        #     'permissionDecision': 'deny',  # or 'ask'. 'allow' leaves it to Claude Code's own rules
+        #     'permissionDecisionReason': 'Dangerous command detected'
         # },
         # Option 2: Legacy format
         # 'decision': 'block',
@@ -102,10 +102,10 @@ async def handle_post_tool_use(event_data, session_id):
     }
 
 async def handle_user_prompt_submit(event_data, session_id):
-    """Handle UserPromptSubmit events - validate or modify user prompts.
+    """Handle UserPromptSubmit events - let a prompt pass or block it.
     
     This function intercepts user prompts before Claude processes them, allowing
-    you to detect prompt injection attempts, filter PII, or add context.
+    you to detect prompt injection attempts or PII.
     """
     prompt = event_data.get('prompt', '')
     cwd = event_data.get('current_working_directory', '')
@@ -119,12 +119,7 @@ async def handle_user_prompt_submit(event_data, session_id):
     
     return {
         'version': '1.0',
-        # Option 1: Add additional context (v1.0.59+)
-        # 'hookSpecificOutput': {
-        #     'hookEventName': 'UserPromptSubmit',
-        #     'additionalContext': 'Remember to follow security guidelines'
-        # },
-        # Option 2: Block the prompt
+        # Block the prompt
         # 'decision': 'block',
         # 'reason': 'Prompt contains sensitive information',
         'timestamp': datetime.now().isoformat()
@@ -152,23 +147,25 @@ async def handle_notification(event_data, session_id):
     }
 
 async def handle_stop(event_data, session_id):
-    """Handle Stop events - perform cleanup when Claude stops.
+    """Handle Stop events - Claude has finished its answer.
     
-    This function is called when Claude Code is terminating, allowing you to
-    save session state, close connections, or notify external systems.
+    This function is called after every answer, not only at the end of a session,
+    allowing you to save session state or notify external systems.
     """
     stop_hook_active = event_data.get('stop_hook_active', False)
     
     print(f"[Stop] Session: {session_id}")
     print(f"  Stop Hook Active: {stop_hook_active}")
     
-    # Add cleanup logic here: Consider saving session data, closing database
-    # connections, or sending shutdown notifications to external services.
+    # Add your logic here: Consider saving session data or notifying
+    # external services.
     
     return {
         'version': '1.0',
+        # Makes Claude keep working on 'reason'. Don't do it again while
+        # stop_hook_active is true, or Claude never stops.
         # 'decision': 'block',
-        # 'reason': 'Cleanup required',
+        # 'reason': 'Run the tests first',
         'timestamp': datetime.now().isoformat()
     }
 
