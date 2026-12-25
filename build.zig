@@ -16,11 +16,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    const aro_dep = b.dependency("aro", .{
-        .target = target,
-        .optimize = optimize,
-    });
-
     const yyjson = b.addLibrary(.{
         .name = "yyjson",
         .root_module = b.createModule(.{
@@ -48,9 +43,6 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-
-    // Aro is used for its headers, not as a Zig module: We need Aro's C23
-    // standard library headers since many systems don't have C23 support yet.
 
     // Add all source files
     const c_sources = [_][]const u8{
@@ -95,12 +87,6 @@ pub fn build(b: *std.Build) void {
     exe.linkLibC();
     b.installArtifact(exe);
 
-    b.installDirectory(.{
-        .source_dir = aro_dep.path("include"),
-        .install_dir = .prefix,
-        .install_subdir = "include",
-    });
-
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
     if (b.args) |args| {
@@ -117,9 +103,6 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-
-    // Test doesn't need Aro: The test code is pure Zig and doesn't require
-    // C23 headers, simplifying the test compilation.
 
     const test_cmd = b.addRunArtifact(test_exe);
     test_cmd.step.dependOn(b.getInstallStep());

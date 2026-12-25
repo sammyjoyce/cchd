@@ -2,69 +2,6 @@ const std = @import("std");
 const testing = std.testing;
 const builtin = @import("builtin");
 
-// Mock HTTP server for testing template downloads. We create a local HTTP server
-// instead of hitting GitHub's servers to ensure tests are fast, reliable, and
-// work offline. This also prevents our tests from being affected by GitHub
-// rate limits or network issues. The mock server mimics GitHub's raw content
-// API responses for our template files.
-const MockServer = struct {
-    server: std.net.Server,
-    thread: std.Thread,
-    port: u16,
-    allocator: std.mem.Allocator,
-
-    fn start(allocator: std.mem.Allocator) !MockServer {
-        const address = try std.net.Address.parseIp("127.0.0.1", 0);
-        const server = try address.listen(.{
-            .reuse_address = true,
-        });
-
-        const port = server.listen_address.getPort();
-
-        const thread = try std.Thread.spawn(.{}, serverThread, .{server});
-
-        return MockServer{
-            .server = server,
-            .thread = thread,
-            .port = port,
-            .allocator = allocator,
-        };
-    }
-
-    fn stop(self: *MockServer) void {
-        self.server.deinit();
-        self.thread.join();
-    }
-
-    fn serverThread(server: std.net.Server) void {
-        while (true) {
-            const connection = server.accept() catch break;
-            defer connection.stream.close();
-
-            var buf: [4096]u8 = undefined;
-            const len = connection.stream.read(&buf) catch break;
-            const request = buf[0..len];
-
-            // Parse request path. We use simple string matching rather than a full
-            // HTTP parser because we only need to handle specific GET requests for
-            // our templates. This keeps the mock server lightweight and focused.
-            if (std.mem.indexOf(u8, request, "GET /quickstart-python.py")) |_| {
-                const response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n#!/usr/bin/env python3\n# Mock Python template\nprint('Hello from mock template')\n";
-                _ = connection.stream.write(response) catch break;
-            } else if (std.mem.indexOf(u8, request, "GET /quickstart-typescript.ts")) |_| {
-                const response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n// Mock TypeScript template\nconsole.log('Hello from mock template');\n";
-                _ = connection.stream.write(response) catch break;
-            } else if (std.mem.indexOf(u8, request, "GET /quickstart-go.go")) |_| {
-                const response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\npackage main\n// Mock Go template\n";
-                _ = connection.stream.write(response) catch break;
-            } else {
-                const response = "HTTP/1.1 404 Not Found\r\n\r\n";
-                _ = connection.stream.write(response) catch break;
-            }
-        }
-    }
-};
-
 test "init command help" {
     const allocator = testing.allocator;
 
@@ -132,16 +69,8 @@ test "init creates .claude directory structure" {
     const cwd = try std.fs.cwd().realpathAlloc(allocator, ".");
     defer allocator.free(cwd);
 
-    try std.os.chdir("test_init_temp");
-    defer std.os.chdir(cwd) catch {};
-
-    // Start mock server
-    var mock_server = try MockServer.start(allocator);
-    defer mock_server.stop();
-
-    // Build modified init command that uses mock server
-    const mock_url = try std.fmt.allocPrint(allocator, "http://localhost:{d}/", .{mock_server.port});
-    defer allocator.free(mock_url);
+    try std.posix.chdir("test_init_temp");
+    defer std.posix.chdir(cwd) catch {};
 
     // For this test, we'll check that the directories would be created
     // by verifying the init command structure
@@ -272,7 +201,7 @@ test "template filename constants" {
     const allocator = testing.allocator;
     const result = try std.process.Child.run(.{
         .allocator = allocator,
-        .argv = &[_][]const u8{ "./zig-out/bin/cchd", "init", "--help" },
+        .argv = &[_][]const u8{ "./zig-out/bin/cchd", "--help" },
     });
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);

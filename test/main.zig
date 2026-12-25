@@ -1,14 +1,13 @@
 const std = @import("std");
 const testing = std.testing;
 
-// Import all test modules. We use pub const declarations to ensure Zig's test
-// runner automatically discovers and executes tests from all imported modules.
-// This modular structure allows us to organize tests by functionality while
-// maintaining a single entry point for 'zig build test'. The separation helps
-// isolate test failures and makes the test suite more maintainable.
-pub const integration = @import("integration.zig");
-pub const init = @import("init.zig");
-pub const init_unit = @import("init_unit.zig");
+// Zig only runs the tests of a file that a test block refers to. An unused import,
+// even a pub one, is skipped without a word.
+test {
+    _ = @import("integration.zig");
+    _ = @import("init.zig");
+    _ = @import("init_unit.zig");
+}
 
 test "cchd test suite" {
     std.debug.print("\n🧪 CCHD Complete Test Suite\n", .{});
@@ -29,12 +28,6 @@ test "cchd test suite" {
     file.close();
 
     std.debug.print("Running all tests...\n\n", .{});
-
-    // The test runner will automatically run all tests from imported modules
-    // due to the pub const declarations above. This implicit behavior is a Zig
-    // convention: any pub const that references a module with tests will cause
-    // those tests to be included in the test run. No explicit test invocation
-    // is needed, which prevents accidentally forgetting to run new test modules.
 }
 
 fn runBuild(allocator: std.mem.Allocator) !void {

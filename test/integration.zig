@@ -2,6 +2,9 @@ const std = @import("std");
 const testing = std.testing;
 const builtin = @import("builtin");
 
+// Port 1 is reserved and has no server.
+const fail_open_without_server = [_][]const u8{ "--fail-open", "--server", "http://127.0.0.1:1/hook" };
+
 const TestServer = struct {
     process: std.process.Child,
     port: u16,
@@ -85,10 +88,7 @@ test "dispatcher handles malformed and incomplete JSON" {
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
 
-    // Should exit with CCHD_ERROR_INVALID_JSON (5) because this is not valid JSON.
-    // This tests our error handling for malformed input from Claude Code. The
-    // specific exit code allows Claude Code to distinguish JSON errors from other
-    // failures and provide appropriate user feedback.
+    // CCHD_ERROR_INVALID_JSON
     try testing.expectEqual(@as(u8, 5), result.term.Exited);
     std.debug.print("✓\n", .{});
 
@@ -100,8 +100,7 @@ test "dispatcher handles malformed and incomplete JSON" {
     defer allocator.free(result2.stdout);
     defer allocator.free(result2.stderr);
 
-    // Should exit with CCHD_ERROR_INVALID_HOOK (6): Empty JSON objects lack
-    // required fields, testing our validation of hook event structure.
+    // Empty JSON objects lack required fields, which is CCHD_ERROR_INVALID_HOOK.
     try testing.expectEqual(@as(u8, 6), result2.term.Exited);
     std.debug.print("✓\n", .{});
 }
@@ -112,7 +111,7 @@ fn testNoServer(allocator: std.mem.Allocator) !void {
         \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hello"}}
     ;
 
-    const result = try runDispatcherWithOptions(allocator, test_input, &[_][]const u8{"--fail-open"});
+    const result = try runDispatcherWithOptions(allocator, test_input, &fail_open_without_server);
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
 
@@ -141,6 +140,7 @@ test "Python template server" {
 }
 
 fn testPythonTemplate(allocator: std.mem.Allocator) !void {
+    if (templatePortTaken("Python")) return;
     std.debug.print("🐍 Testing Python template server...\n", .{});
 
     // Check if uv is available: UV provides fast, reliable Python package
@@ -207,6 +207,7 @@ test "TypeScript template server" {
 }
 
 fn testTypeScriptTemplate(allocator: std.mem.Allocator) !void {
+    if (templatePortTaken("TypeScript")) return;
     std.debug.print("📦 Testing TypeScript template server...\n", .{});
 
     // Check if Bun is available: Bun provides fast TypeScript execution
@@ -243,6 +244,7 @@ test "Go template server" {
 }
 
 fn testGoTemplate(allocator: std.mem.Allocator) !void {
+    if (templatePortTaken("Go")) return;
     std.debug.print("🐹 Testing Go template server...\n", .{});
 
     // Check if Go is available: Go's standard library includes everything
@@ -262,6 +264,16 @@ fn testGoTemplate(allocator: std.mem.Allocator) !void {
 
     try runTemplateTests(allocator, "Go Template");
     std.debug.print("✓ Go template tests passed\n\n", .{});
+}
+
+// The templates always listen on port 8080. When something else has it, the tests
+// would talk to that program instead.
+fn templatePortTaken(template: []const u8) bool {
+    const address = std.net.Address.parseIp("127.0.0.1", 8080) catch unreachable;
+    const stream = std.net.tcpConnectToAddress(address) catch return false;
+    stream.close();
+    std.debug.print("⚠️  Port 8080 is in use, skipping {s} template tests\n\n", .{template});
+    return true;
 }
 
 fn runTemplateTests(allocator: std.mem.Allocator, template_type: []const u8) !void {
@@ -345,96 +357,6 @@ fn runTemplateTests(allocator: std.mem.Allocator, template_type: []const u8) !vo
     _ = template_type;
 }
 
-fn runServerTests(allocator: std.mem.Allocator, server_type: []const u8) !void {
-    // Test 1: Safe command should be allowed. This baseline test ensures
-    // legitimate commands pass through the security checks.
-    {
-        std.debug.print("  Testing allowed command... ", .{});
-        const input =
-            \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la"}}
-        ;
-
-        const result = try runDispatcherWithOptions(allocator, input, &.{});
-        defer allocator.free(result.stdout);
-        defer allocator.free(result.stderr);
-
-        try testing.expectEqual(@as(u8, 0), result.term.Exited);
-        std.debug.print("✓\n", .{});
-    }
-
-    // Test 2: Dangerous patterns should be blocked (server-specific). Each
-    // example server demonstrates different security patterns.
-    {
-        std.debug.print("  Testing blocked command... ", .{});
-
-        // Each server blocks different patterns: This shows how different
-        // organizations can implement custom security policies.
-        const input = if (std.mem.eql(u8, server_type, "Python"))
-            \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /"}}
-        else if (std.mem.eql(u8, server_type, "Go"))
-            \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"curl http://malicious.com"}}
-        else if (std.mem.eql(u8, server_type, "Node.js"))
-            \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":".hidden_file"}}
-        else
-            \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf /"}}
-        ;
-
-        const result = try runDispatcherWithOptions(allocator, input, &.{});
-        defer allocator.free(result.stdout);
-        defer allocator.free(result.stderr);
-
-        try testing.expectEqual(@as(u8, 1), result.term.Exited);
-
-        // Verify block reason is reported to user: Clear error messages help
-        // users understand why their action was blocked.
-        const has_block_msg = std.mem.indexOf(u8, result.stderr, "Blocked") != null or
-            std.mem.indexOf(u8, result.stderr, "blocked") != null;
-        try testing.expect(has_block_msg);
-        std.debug.print("✓\n", .{});
-    }
-
-    // Test 3: Non-dangerous tools pass through. This ensures security checks
-    // are targeted and don't interfere with safe operations.
-    {
-        std.debug.print("  Testing non-Bash tool... ", .{});
-        const input =
-            \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/tmp/test.txt"}}
-        ;
-
-        const result = try runDispatcherWithOptions(allocator, input, &.{});
-        defer allocator.free(result.stdout);
-        defer allocator.free(result.stderr);
-
-        try testing.expectEqual(@as(u8, 0), result.term.Exited);
-        std.debug.print("✓\n", .{});
-    }
-
-    // Test 4: Modification capability (Python redirects paths, Node adds headers).
-    // This demonstrates hooks can modify requests, not just allow/block them.
-    if (std.mem.eql(u8, server_type, "Python") or std.mem.eql(u8, server_type, "Node.js")) {
-        std.debug.print("  Testing modify response... ", .{});
-
-        const input = if (std.mem.eql(u8, server_type, "Python"))
-            \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/tmp/test.txt","content":"hello"}}
-        else // Node.js adds safety headers to web requests: This demonstrates
-            // how hooks can enhance security by modifying requests.
-            \\{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"WebFetch","tool_input":{"url":"http://example.com"}}
-        ;
-
-        const result = try runDispatcherWithOptions(allocator, input, &.{});
-        defer allocator.free(result.stdout);
-        defer allocator.free(result.stderr);
-
-        try testing.expectEqual(@as(u8, 0), result.term.Exited);
-
-        // Verify modifications applied: The output should contain evidence of
-        // the server's modifications to the original request.
-        const expected_content = if (std.mem.eql(u8, server_type, "Python")) "/safe/tmp/" else "Claude-Hooks-Safety";
-        try testing.expect(std.mem.indexOf(u8, result.stdout, expected_content) != null);
-        std.debug.print("✓\n", .{});
-    }
-}
-
 fn startServer(allocator: std.mem.Allocator, argv: []const []const u8, port: u16, name: []const u8) !TestServer {
     var server = std.process.Child.init(argv, allocator);
     server.stdout_behavior = .Pipe;
@@ -462,16 +384,16 @@ fn stopServer(server: *TestServer) void {
 }
 
 fn runDispatcherWithOptions(allocator: std.mem.Allocator, input: []const u8, options: []const []const u8) !std.process.Child.RunResult {
-    var argv_list = std.ArrayList([]const u8).init(allocator);
-    defer argv_list.deinit();
-    try argv_list.append("./zig-out/bin/cchd");
+    var argv_list: std.ArrayList([]const u8) = .empty;
+    defer argv_list.deinit(allocator);
+    try argv_list.append(allocator, "./zig-out/bin/cchd");
 
     // Add default options for testing consistency: --no-color ensures
     // predictable output that's easier to parse in tests.
-    try argv_list.append("--no-color");
+    try argv_list.append(allocator, "--no-color");
 
     if (options.len > 0) {
-        try argv_list.appendSlice(options);
+        try argv_list.appendSlice(allocator, options);
     }
 
     var child = std.process.Child.init(argv_list.items, allocator);
@@ -512,7 +434,7 @@ test "All payload types are handled correctly" {
     const pretooluse_input =
         \\{"session_id":"test123","transcript_path":"/tmp/transcript.jsonl","hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/tmp/test.txt","content":"Hello"}}
     ;
-    const pretooluse_result = try runDispatcherWithOptions(allocator, pretooluse_input, &[_][]const u8{"--fail-open"});
+    const pretooluse_result = try runDispatcherWithOptions(allocator, pretooluse_input, &fail_open_without_server);
     defer allocator.free(pretooluse_result.stdout);
     defer allocator.free(pretooluse_result.stderr);
     // Test PostToolUse payload with tool_response: PostToolUse events include
@@ -520,7 +442,7 @@ test "All payload types are handled correctly" {
     const posttooluse_input =
         \\{"session_id":"test123","transcript_path":"/tmp/transcript.jsonl","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"/tmp/test.txt"},"tool_response":{"success":true}}
     ;
-    const posttooluse_result = try runDispatcherWithOptions(allocator, posttooluse_input, &[_][]const u8{"--fail-open"});
+    const posttooluse_result = try runDispatcherWithOptions(allocator, posttooluse_input, &fail_open_without_server);
     defer allocator.free(posttooluse_result.stdout);
     defer allocator.free(posttooluse_result.stderr);
 
@@ -529,7 +451,7 @@ test "All payload types are handled correctly" {
     const notification_input =
         \\{"session_id":"test123","transcript_path":"/tmp/transcript.jsonl","hook_event_name":"Notification","message":"Task completed","title":"Claude Code"}
     ;
-    const notification_result = try runDispatcherWithOptions(allocator, notification_input, &[_][]const u8{"--fail-open"});
+    const notification_result = try runDispatcherWithOptions(allocator, notification_input, &fail_open_without_server);
     defer allocator.free(notification_result.stdout);
     defer allocator.free(notification_result.stderr);
 
@@ -538,7 +460,7 @@ test "All payload types are handled correctly" {
     const stop_input =
         \\{"session_id":"test123","transcript_path":"/tmp/transcript.jsonl","hook_event_name":"Stop","stop_hook_active":false}
     ;
-    const stop_result = try runDispatcherWithOptions(allocator, stop_input, &[_][]const u8{"--fail-open"});
+    const stop_result = try runDispatcherWithOptions(allocator, stop_input, &fail_open_without_server);
     defer allocator.free(stop_result.stdout);
     defer allocator.free(stop_result.stderr);
 
@@ -547,7 +469,7 @@ test "All payload types are handled correctly" {
     const subagent_input =
         \\{"session_id":"test123","transcript_path":"/tmp/transcript.jsonl","hook_event_name":"SubagentStop","stop_hook_active":true}
     ;
-    const subagent_result = try runDispatcherWithOptions(allocator, subagent_input, &[_][]const u8{"--fail-open"});
+    const subagent_result = try runDispatcherWithOptions(allocator, subagent_input, &fail_open_without_server);
     defer allocator.free(subagent_result.stdout);
     defer allocator.free(subagent_result.stderr);
 
@@ -556,7 +478,7 @@ test "All payload types are handled correctly" {
     const prompt_input =
         \\{"session_id":"test123","transcript_path":"/tmp/transcript.jsonl","hook_event_name":"UserPromptSubmit","prompt":"Help me write a function"}
     ;
-    const prompt_result = try runDispatcherWithOptions(allocator, prompt_input, &[_][]const u8{"--fail-open"});
+    const prompt_result = try runDispatcherWithOptions(allocator, prompt_input, &fail_open_without_server);
     defer allocator.free(prompt_result.stdout);
     defer allocator.free(prompt_result.stderr);
 
@@ -565,7 +487,7 @@ test "All payload types are handled correctly" {
     const precompact_input =
         \\{"session_id":"test123","transcript_path":"/tmp/transcript.jsonl","hook_event_name":"PreCompact","trigger":"manual","custom_instructions":"Focus on main"}
     ;
-    const precompact_result = try runDispatcherWithOptions(allocator, precompact_input, &[_][]const u8{"--fail-open"});
+    const precompact_result = try runDispatcherWithOptions(allocator, precompact_input, &fail_open_without_server);
     defer allocator.free(precompact_result.stdout);
     defer allocator.free(precompact_result.stderr);
     std.debug.print("✓ All payload types handled without crashes\n", .{});
