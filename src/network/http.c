@@ -231,7 +231,7 @@ static int32_t perform_single_request_with_handle(
         fprintf(stderr, "\n%sRequest timed out after %ldms%s\n\n", red,
                 (long)cchd_config_get_timeout_ms(config), reset);
         fprintf(stderr, "Try:\n");
-        fprintf(stderr, "  • Increasing timeout: %s%s --timeout 10000%s\n",
+        fprintf(stderr, "  • Increasing timeout: %s%s --timeout 8000%s\n",
                 yellow, program_name ? program_name : "cchd", reset);
         fprintf(stderr, "  • Checking your network connection\n");
         fprintf(stderr, "  • Verifying the server is responding\n");
