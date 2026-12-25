@@ -30,7 +30,8 @@ This will:
 - Verify its signature if minisign is installed, and stop if it's wrong.
 - Install to `~/.cchd/bin` to avoid requiring sudo privileges.
 - Configure your shell PATH for immediate availability.
-- Create `~/.claude/settings.json` if you don't have one. It sends every prompt and tool call through cchd, so start your server before Claude Code: without a server, cchd blocks them all.
+
+It doesn't change Claude Code's settings, so cchd isn't active yet. [Run a server](#quick-start-templates) first, then [add cchd to the settings](#claude-settings).
 
 There are builds for Linux on x86-64 and for macOS on Apple silicon. On other platforms, build from source.
 
@@ -140,7 +141,9 @@ Example `config.json` with common settings:
 
 ### Claude Settings
 
-The installer creates `~/.claude/settings.json` with defaults. Edit this file to configure which hooks are active and which server handles each event type:
+cchd is active once it is in Claude Code's settings. **Start your server first:** with the settings below, every prompt and tool call goes through cchd, and without a server cchd blocks them.
+
+Add this to `~/.claude/settings.json`. Leave out the events you don't need. If the file already has `"hooks"`, add the events there:
 
 ```json
 {
@@ -349,7 +352,6 @@ The test suite covers: build verification, failure modes, template servers, resp
 
 - `src/`: Core implementation.
   - `main.c`: Entry point. `protocol/json.c` reads the server's answer, `io/output.c` turns it into exit code and output.
-  - `cchd.c`: Older single-file version. It isn't compiled.
 - `templates/`: Quick start templates for Python, TypeScript, and Go.
 - `build.zig`: Build configuration using Zig's build system.
 - `test/`: Test suite. `blocking.zig` checks what Claude Code gets for each server answer.

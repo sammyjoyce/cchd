@@ -209,8 +209,7 @@ int process_hook_input(const char* input, size_t len) {
 ```
 cchd/
 ├── src/              # Core implementation
-│   ├── main.c       # Entry point
-│   └── cchd.c       # Older single-file version, not compiled
+│   └── main.c       # Entry point
 ├── templates/        # Hook servers for `cchd init`
 ├── test/             # Test suite
 ├── build.zig        # Build configuration
