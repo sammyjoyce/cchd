@@ -36,13 +36,25 @@ const Home = struct {
         try file.writeAll(content);
     }
 
-    /// Runs `install`, checks that it got to its end, and returns what it printed.
+    /// Runs `install` with the built cchd, checks that it got to its end, and returns what it printed.
     fn install(self: *Home, allocator: std.mem.Allocator) ![]const u8 {
+        const result = try self.run(allocator, "zig-out/bin", "bin");
+        defer allocator.free(result.stderr);
+        errdefer allocator.free(result.stdout);
+        errdefer std.debug.print("install printed:\n{s}{s}\n", .{ result.stdout, result.stderr });
+        try testing.expectEqual(std.process.Child.Term{ .Exited = 0 }, result.term);
+        try testing.expect(std.mem.indexOf(u8, result.stdout, "Installation complete!") != null);
+        try self.tmp.dir.access("home/.cchd/bin/cchd", .{});
+        return result.stdout;
+    }
+
+    /// Runs `install` with the cchd in `source`, and with `first_in_path` before the other folders.
+    fn run(self: *Home, allocator: std.mem.Allocator, source: []const u8, first_in_path: []const u8) !std.process.Child.RunResult {
         const archive = try std.fs.path.join(allocator, &.{ self.path, "cchd.tar.gz" });
         defer allocator.free(archive);
         const tar = try std.process.Child.run(.{
             .allocator = allocator,
-            .argv = &.{ "tar", "-czf", archive, "-C", "zig-out/bin", "cchd" },
+            .argv = &.{ "tar", "-czf", archive, "-C", source, "cchd" },
         });
         allocator.free(tar.stdout);
         allocator.free(tar.stderr);
@@ -55,7 +67,7 @@ const Home = struct {
 
         var env = try std.process.getEnvMap(allocator);
         defer env.deinit();
-        const path = try std.fmt.allocPrint(allocator, "{s}/bin:{s}", .{ self.path, env.get("PATH").? });
+        const path = try std.fmt.allocPrint(allocator, "{s}/{s}:{s}/bin:{s}", .{ self.path, first_in_path, self.path, env.get("PATH").? });
         defer allocator.free(path);
         // On GitHub, `install` would add its folder to the PATH of the next steps.
         env.remove("GITHUB_ACTIONS");
@@ -68,19 +80,12 @@ const Home = struct {
         try env.put("VERSION", "9.9.9");
         try env.put("TEST_ARCHIVE", archive);
 
-        const result = try std.process.Child.run(.{
+        return std.process.Child.run(.{
             .allocator = allocator,
             .argv = &.{ "bash", script },
             .cwd = self.path,
             .env_map = &env,
         });
-        defer allocator.free(result.stderr);
-        errdefer allocator.free(result.stdout);
-        errdefer std.debug.print("install printed:\n{s}{s}\n", .{ result.stdout, result.stderr });
-        try testing.expectEqual(std.process.Child.Term{ .Exited = 0 }, result.term);
-        try testing.expect(std.mem.indexOf(u8, result.stdout, "Installation complete!") != null);
-        try self.tmp.dir.access("home/.cchd/bin/cchd", .{});
-        return result.stdout;
     }
 };
 
@@ -131,5 +136,43 @@ test "install leaves existing settings byte for byte the same" {
         defer allocator.free(after);
         try testing.expectEqualStrings(case.settings, after);
         try testing.expect(std.mem.indexOf(u8, output, case.message) != null);
+    }
+}
+
+test "install stops when the installed cchd can't start" {
+    const allocator = testing.allocator;
+    var home = try Home.init(allocator);
+    defer home.deinit(allocator);
+    try home.tmp.dir.writeFile(.{ .sub_path = "home/.bashrc", .data = "" });
+    // What a Linux without libcurl does. Claude Code goes on after exit code 127.
+    try home.tmp.dir.makeDir("broken");
+    try Home.writeScript(home.tmp.dir, "broken/cchd", "#!/bin/sh\necho 'libcurl.so.4: cannot open shared object file' >&2\nexit 127\n");
+    const broken = try std.fs.path.join(allocator, &.{ home.path, "broken" });
+    defer allocator.free(broken);
+
+    const result = try home.run(allocator, broken, "bin");
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    try testing.expectEqual(std.process.Child.Term{ .Exited = 1 }, result.term);
+    try testing.expect(std.mem.indexOf(u8, result.stdout, "Installation complete!") == null);
+    try testing.expect(std.mem.indexOf(u8, result.stdout, "libcurl.so.4: cannot open") != null);
+}
+
+test "install warns when another cchd comes first in PATH" {
+    const allocator = testing.allocator;
+    var home = try Home.init(allocator);
+    defer home.deinit(allocator);
+    try home.tmp.dir.writeFile(.{ .sub_path = "home/.bashrc", .data = "" });
+    try home.tmp.dir.makeDir("old");
+    try Home.writeScript(home.tmp.dir, "old/cchd", "#!/bin/sh\necho 'cchd 0.2.0'\n");
+
+    for ([_][]const u8{ "old", "home/.cchd/bin:/unused" }, [_]bool{ true, false }) |first_in_path, warns| {
+        const result = try home.run(allocator, "zig-out/bin", first_in_path);
+        defer allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        errdefer std.debug.print("install printed:\n{s}{s}\n", .{ result.stdout, result.stderr });
+        try testing.expectEqual(std.process.Child.Term{ .Exited = 0 }, result.term);
+        const warned = std.mem.indexOf(u8, result.stdout, "old/cchd comes first in your PATH") != null;
+        try testing.expectEqual(warns, warned);
     }
 }

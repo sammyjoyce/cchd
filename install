@@ -162,6 +162,15 @@ download_and_install() {
     chmod +x cchd
     mv cchd "$INSTALL_DIR/cchd"
     cd .. && rm -rf cchdtmp
+
+    # Claude Code goes on when cchd can't start, so nothing would be blocked.
+    local output
+    if ! output=$("$INSTALL_DIR/cchd" --version 2>&1); then
+        print_message error "$INSTALL_DIR/cchd doesn't start:"
+        print_message error "  $output"
+        print_message info "On Linux it needs libcurl, for example: apt install libcurl4"
+        exit 1
+    fi
 }
 
 # Main installation flow
@@ -259,8 +268,13 @@ echo
 print_message info "cchd ${YELLOW}v$specific_version${NC} has been installed to: ${BLUE}$INSTALL_DIR/cchd${NC}"
 echo
 
-# Check if cchd is in PATH
-if command -v cchd >/dev/null 2>&1; then
+# Check which cchd is in PATH
+hash -r
+path_cchd=$(command -v cchd || true)
+if [[ -n $path_cchd && ! $path_cchd -ef $INSTALL_DIR/cchd ]]; then
+    print_message warning "$path_cchd comes first in your PATH, so that is the one Claude Code runs, not the new one."
+    print_message info "Restart your shell. If \"command -v cchd\" still shows $path_cchd then, delete that file."
+elif [[ -n $path_cchd ]]; then
     print_message info "Next steps:"
     print_message info "  1. Test the installation: ${BOLD}cchd --version${NC}"
     print_message info "  2. View help: ${BOLD}cchd --help${NC}"
