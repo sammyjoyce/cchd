@@ -344,6 +344,8 @@ setup_claude_settings() {
 }
 EOF
         print_message info "Created $settings_file with default hooks configuration"
+        print_message warning "Claude Code now sends every prompt and tool call through cchd, and cchd blocks them while no server runs at http://localhost:8080/hook."
+        print_message info "Start your server first. To go on without one, write \"cchd --fail-open\" in $settings_file."
     else
         print_message info "Claude settings.json already exists at $settings_file"
     fi
