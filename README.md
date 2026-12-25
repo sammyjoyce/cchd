@@ -16,6 +16,8 @@ Claude Hooks Dispatcher (cchd) is a simple, fast dispatcher that transforms Clau
 
 ## Installation
 
+> **v0.2.1 isn't released yet.** This README describes it, but the quick install still gives you v0.2.0, and v0.2.0 doesn't block: Claude Code runs the tool call even when your server answers "block". Until v0.2.1 is out, [build from source](#manual-build-from-source).
+
 ### Quick Install (Recommended)
 
 One-liner that auto-detects your OS and installs the latest release:
