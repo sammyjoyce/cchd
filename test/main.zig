@@ -8,6 +8,7 @@ test {
     _ = @import("integration.zig");
     _ = @import("init.zig");
     _ = @import("init_unit.zig");
+    _ = @import("install.zig");
 }
 
 test "cchd test suite" {

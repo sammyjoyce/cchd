@@ -221,11 +221,8 @@ for file in $config_files; do
 done
 
 if [[ -z $config_file ]]; then
-    print_message error "No config file found for $current_shell. Checked files: ${config_files[@]}"
-    exit 1
-fi
-
-if [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
+    print_message warning "Found no config file for $current_shell. Add $INSTALL_DIR to your PATH yourself. Checked files: $config_files"
+elif [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
     case $current_shell in
         fish)
             add_to_path "$config_file" "fish_add_path $INSTALL_DIR"
@@ -255,104 +252,6 @@ if [ -n "${GITHUB_ACTIONS-}" ] && [ "${GITHUB_ACTIONS}" == "true" ]; then
     print_message info "Added $INSTALL_DIR to \$GITHUB_PATH"
 fi
 
-# Setup Claude settings.json if it doesn't exist
-setup_claude_settings() {
-    local claude_dir="$HOME/.claude"
-    local settings_file="$claude_dir/settings.json"
-    
-    if [[ ! -f "$settings_file" ]]; then
-        print_message info "Setting up Claude settings.json..."
-        mkdir -p "$claude_dir"
-        
-        cat > "$settings_file" << 'EOF'
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cchd"
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cchd"
-          }
-        ]
-      }
-    ],
-    "Notification": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cchd"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cchd"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cchd"
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cchd"
-          }
-        ]
-      }
-    ],
-    "PreCompact": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cchd"
-          }
-        ]
-      }
-    ]
-  }
-}
-EOF
-        print_message info "Created $settings_file with default hooks configuration"
-        print_message warning "Claude Code now sends every prompt and tool call through cchd, and cchd blocks them while no server runs at http://localhost:8080/hook."
-        print_message info "Start your server first. To go on without one, write \"cchd --fail-open\" in $settings_file."
-    else
-        print_message info "Claude settings.json already exists at $settings_file"
-    fi
-}
-
-setup_claude_settings
-
 # Final success message
 echo
 print_message info "✓ ${BOLD}Installation complete!${NC}"
@@ -369,8 +268,21 @@ if command -v cchd >/dev/null 2>&1; then
     print_message info "     ${BLUE}https://github.com/sammyjoyce/cchd#quick-start-templates${NC}"
 else
     print_message warning "cchd is not yet in your PATH"
-    print_message info "Please restart your shell or run:"
-    print_message info "  ${BOLD}source $config_file${NC}"
+    if [[ -n $config_file ]]; then
+        print_message info "Please restart your shell or run:"
+        print_message info "  ${BOLD}source $config_file${NC}"
+    fi
+fi
+
+# Only read Claude Code's settings here. cchd blocks without a server, so whoever installs it
+# has to switch it on. Installers up to v0.2.0 did that themselves.
+echo
+if grep -qs cchd "$HOME/.claude/settings.json"; then
+    print_message warning "$HOME/.claude/settings.json already uses cchd. Since v0.2.1, cchd blocks prompts and tool calls while your server isn't running."
+    print_message info "To go on without a server, write \"cchd --fail-open\" there."
+else
+    print_message warning "cchd isn't active yet. Once your server runs, copy the settings from here:"
+    print_message info "     ${BLUE}https://github.com/sammyjoyce/cchd#claude-settings${NC}"
 fi
 
 echo
