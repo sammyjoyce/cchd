@@ -131,6 +131,48 @@ test "init command file operations" {
     }
 }
 
+test "init leaves a settings.json alone that it can't read" {
+    const allocator = testing.allocator;
+    const cchd = try std.fs.cwd().realpathAlloc(allocator, "zig-out/bin/cchd");
+    defer allocator.free(cchd);
+
+    const cases = [_]struct { settings: []const u8, kept: bool }{
+        .{ .settings = "{\n  // mine\n  \"model\": \"opus\",\n  \"hooks\": {}\n}\n", .kept = true },
+        .{ .settings = "[1]", .kept = true },
+        .{ .settings = "", .kept = true },
+        .{ .settings = "{\"model\":\"opus\"}", .kept = false },
+    };
+    for (cases) |case| {
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.makeDir(".claude");
+        try tmp.dir.writeFile(.{ .sub_path = ".claude/settings.json", .data = case.settings });
+
+        const result = try std.process.Child.run(.{
+            .allocator = allocator,
+            .argv = &.{ cchd, "init", "python" },
+            .cwd_dir = tmp.dir,
+        });
+        defer allocator.free(result.stdout);
+        defer allocator.free(result.stderr);
+        // `init` downloads the template from GitHub before it looks at the settings.
+        if (std.mem.indexOf(u8, result.stderr, "Failed to download template") != null) return error.SkipZigTest;
+
+        const after = try tmp.dir.readFileAlloc(allocator, ".claude/settings.json", 4096);
+        defer allocator.free(after);
+        const says_updated = std.mem.indexOf(u8, result.stdout, "Updated .claude/settings.json") != null;
+        if (case.kept) {
+            try testing.expectEqualStrings(case.settings, after);
+            try testing.expect(std.mem.indexOf(u8, result.stderr, "left it as it is") != null);
+            try testing.expect(!says_updated);
+        } else {
+            try testing.expect(std.mem.indexOf(u8, after, "\"model\": \"opus\"") != null);
+            try testing.expect(std.mem.indexOf(u8, after, "hookCommand") != null);
+            try testing.expect(says_updated);
+        }
+    }
+}
+
 test "settings.json structure" {
     // Test that the init command would create proper settings.json
     // This is a unit test for the expected JSON structure

@@ -257,6 +257,11 @@ static cchd_error ensure_directory_exists(const char *path) {
   return CCHD_SUCCESS;
 }
 
+static cchd_error leave_settings_alone(const char *path, const char *problem) {
+  fprintf(stderr, "Warning: %s %s, so cchd left it as it is\n", path, problem);
+  return CCHD_ERROR_CONFIG;
+}
+
 static cchd_error update_settings_json(const char *hook_path) {
   const char *settings_path = ".claude/settings.json";
 
@@ -297,10 +302,18 @@ static cchd_error update_settings_json(const char *hook_path) {
     doc = yyjson_read(content, size, 0);
     cchd_secure_free(content, size + 1);
 
-    if (doc) {
-      mut_doc = yyjson_doc_mut_copy(doc, NULL);
+    // Writing a new file would delete the user's hooks and other settings.
+    if (!yyjson_is_obj(yyjson_doc_get_root(doc))) {
       yyjson_doc_free(doc);
+      return leave_settings_alone(settings_path, "isn't a valid JSON object");
     }
+    mut_doc = yyjson_doc_mut_copy(doc, NULL);
+    yyjson_doc_free(doc);
+    if (!mut_doc) {
+      return CCHD_ERROR_MEMORY;
+    }
+  } else if (errno != ENOENT) {
+    return leave_settings_alone(settings_path, "can't be read");
   }
 
   // Create new document if needed
@@ -470,10 +483,11 @@ cchd_error cchd_handle_init(int argc, char *argv[]) {
   char hook_command[512];
   snprintf(hook_command, sizeof(hook_command),
            "cchd --server http://localhost:8080/hook");
-  err = update_settings_json(hook_command);
-  if (err != CCHD_SUCCESS) {
-    fprintf(stderr, "Warning: Failed to update .claude/settings.json\n");
-    fprintf(stderr, "You may need to manually configure the hook command\n");
+  const cchd_error settings_err = update_settings_json(hook_command);
+  if (settings_err != CCHD_SUCCESS) {
+    if (settings_err != CCHD_ERROR_CONFIG) {
+      fprintf(stderr, "Warning: Failed to update .claude/settings.json\n");
+    }
     // Don't fail the whole operation for this. The template file is the primary
     // deliverable; settings.json is a convenience. Users can still manually add
     // the hook command, so we treat this as a warning rather than an error.
@@ -482,7 +496,10 @@ cchd_error cchd_handle_init(int argc, char *argv[]) {
   const char *reset = cchd_use_colors(NULL) ? COLOR_RESET : "";
 
   printf("%s✓ Created %s%s\n", green, full_path, reset);
-  printf("%s✓ Updated .claude/settings.json%s\n\n", green, reset);
+  if (settings_err == CCHD_SUCCESS) {
+    printf("%s✓ Updated .claude/settings.json%s\n", green, reset);
+  }
+  printf("\n");
 
   // Print next steps based on template
   printf("Next steps:\n");
