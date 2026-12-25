@@ -67,17 +67,7 @@ Without a running server this prints a connection error and a `deny`, and exits 
 
 ### Initialize a Template
 
-Create a hook server template in your preferred language:
-
-```bash
-# Interactive selection
-cchd init
-
-# Or specify language directly
-cchd init python
-cchd init typescript
-cchd init go
-```
+cchd needs a server that makes the decisions. [Quick Start Templates](#quick-start-templates) shows how to create and start one.
 
 ## How It Works
 
@@ -98,9 +88,9 @@ Control flow stays with your server - you can batch decisions, check against pol
 | `"permissionDecision": "ask"` in `hookSpecificOutput` | 0 | Claude Code asks you first. With `claude -p` nobody can answer, so it doesn't run. |
 | `"continue": false` | 2 | It doesn't run, and Claude ends its turn. |
 | `"decision": "modify"` | 0 | **It runs unchanged.** cchd prints `modified_data`, but Claude Code doesn't read it. |
-| Nothing usable: no server, another HTTP status, invalid JSON, an unknown decision | 2 | It doesn't run. With `--fail-open` the exit code is 0 and it runs. |
+| Nothing usable: no server, another HTTP status, invalid JSON, a decision that is unknown, in the wrong place, of the wrong type or there twice | 2 | It doesn't run. With `--fail-open` the exit code is 0 and it runs. |
 
-If an answer contains several decisions, the strictest one counts. cchd doesn't pass on other fields, such as `additionalContext` or `updatedInput`.
+If an answer contains several decisions, the strictest one counts. A clear block always counts, also next to a mistake or with another HTTP status. cchd doesn't pass on other fields, such as `additionalContext` or `updatedInput`.
 
 What blocking means depends on the event. After `PostToolUse` the tool has already run, so Claude only reads the reason. On `Stop` and `SubagentStop` it makes Claude keep working. Events such as `Notification` and `SessionStart` can't be blocked. [Claude Code's documentation](https://code.claude.com/docs/en/hooks#exit-code-2-behavior-per-event) has the full list.
 
@@ -133,7 +123,7 @@ Example `config.json` with common settings:
 ```json
 {
   "server_url": "https://my-server.com/hook",
-  "timeout_ms": 10000,
+  "timeout_ms": 5000,
   "fail_open": false,
   "debug": false
 }
@@ -259,7 +249,7 @@ Per-hook options allow different servers or settings for each event type. This f
 ### Command-line Options
 
 - `--server URL`: HTTP server endpoint (default: http://localhost:8080/hook). Use HTTPS in production.
-- `--timeout MS`: Request timeout in milliseconds (default: 5000). Increase for slower servers.
+- `--timeout MS`: How long one attempt may take, in milliseconds (default: 5000, or `timeout_ms` in the configuration file). cchd tries up to three times, with pauses. Claude Code waits 30 seconds for a `UserPromptSubmit` hook and then lets the prompt through, so stay at 8000 or less there, or add `"onFailure": "block"` to the hook.
 - `--fail-open`: Go on when the server gives no usable answer. By default cchd blocks then (fail-closed).
 - `--api-key KEY`: Set API key for server authentication.
 - `-d, --debug`: Enable debug output to troubleshoot connection issues.
@@ -288,10 +278,7 @@ The easiest way to get started is using the `init` command, which creates a work
 Use the init command to create a hook server:
 
 ```bash
-# Interactive selection - choose from available languages
-cchd init
-
-# Or specify your language directly
+# One of these
 cchd init python
 cchd init typescript
 cchd init go
@@ -299,37 +286,52 @@ cchd init go
 
 This will:
 - Download the appropriate template for your language
-- Save it to your current directory as `hook-server.<ext>`
+- Save it in `.claude/hooks/` in your current directory
 - Display instructions for running the server
 
 ### Run Your Server
 
-After initialization, run your server based on the language:
+Run your server in the same directory. It listens on port 8080, where cchd looks for it, and lets everything through until you add your own rules.
 
 #### Python
 
-```bash
-# Run with uv (installs dependencies automatically)
-uv run hook-server.py
+With [uv](https://docs.astral.sh/uv/), which installs the dependencies by itself:
 
-# Or with pip
-pip install flask
-python hook-server.py
+```bash
+uv run .claude/hooks/quickstart-python.py
+```
+
+Or without uv:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install aiohttp
+.venv/bin/python .claude/hooks/quickstart-python.py
 ```
 
 #### TypeScript
 
+With [Bun](https://bun.sh):
+
 ```bash
-# Run with Bun
-bun run hook-server.ts
+bun run .claude/hooks/quickstart-typescript.ts
 ```
 
 #### Go
 
 ```bash
-# Run directly
-go run hook-server.go
+go run .claude/hooks/quickstart-go.go
 ```
+
+### Check the Connection
+
+In a second terminal:
+
+```bash
+echo '{"session_id":"test123","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}' | cchd; echo "exit code $?"
+```
+
+The exit code must be 0. Then [add cchd to Claude Code's settings](#claude-settings).
 
 ### What Templates Provide
 
