@@ -15,12 +15,11 @@
 // Each range represents a different layer of the application, making it easier
 // to identify where failures occur without examining stack traces.
 typedef enum {
-  // Success and hook-specific codes (0-2): These special codes indicate either
-  // successful execution or hook-specific control flow (blocked, ask user).
-  // We reserve low numbers for these as they represent normal operation paths.
+  // Success and hook-specific codes (0-2): Claude Code gives 0 and 2 a meaning. It
+  // goes on after 0 and blocks after 2. It also goes on after every other code, so
+  // the codes below must never be the exit code for something that has to block.
   CCHD_SUCCESS = 0,
-  CCHD_ERROR_BLOCKED = 1,
-  CCHD_ERROR_ASK_USER = 2,
+  CCHD_ERROR_BLOCKED = 2,
 
   // Input/configuration errors (3-9): User-correctable errors that typically
   // occur during startup or argument parsing. These errors indicate the user

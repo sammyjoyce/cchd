@@ -88,8 +88,9 @@ test "dispatcher handles malformed and incomplete JSON" {
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
 
-    // CCHD_ERROR_INVALID_JSON
-    try testing.expectEqual(@as(u8, 5), result.term.Exited);
+    // cchd can't check what it can't read, so it blocks. Claude Code goes on after
+    // every exit code except 2.
+    try testing.expectEqual(@as(u8, 2), result.term.Exited);
     std.debug.print("✓\n", .{});
 
     // Test 2: Valid JSON but missing required fields
@@ -100,8 +101,8 @@ test "dispatcher handles malformed and incomplete JSON" {
     defer allocator.free(result2.stdout);
     defer allocator.free(result2.stderr);
 
-    // Empty JSON objects lack required fields, which is CCHD_ERROR_INVALID_HOOK.
-    try testing.expectEqual(@as(u8, 6), result2.term.Exited);
+    // Empty JSON objects lack required fields, so this can't be checked either.
+    try testing.expectEqual(@as(u8, 2), result2.term.Exited);
     std.debug.print("✓\n", .{});
 }
 fn testNoServer(allocator: std.mem.Allocator) !void {

@@ -17,8 +17,6 @@ const char *cchd_strerror(cchd_error error_code) {
     return "Success";
   case CCHD_ERROR_BLOCKED:
     return "Operation blocked";
-  case CCHD_ERROR_ASK_USER:
-    return "User approval required";
 
   // Input/configuration errors: Messages guide users to fix their input.
   // We provide specific details about what went wrong to reduce debugging time.

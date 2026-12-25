@@ -32,6 +32,7 @@
 static _Thread_local int thread_id = 0;
 #endif
 
+// On an error the caller still owns *config, so it can look up fail_open.
 static cchd_error initialize_cchd(int argc, char *argv[],
                                   cchd_config_t **config) {
   // Show help if no input and no arguments
@@ -53,7 +54,6 @@ static cchd_error initialize_cchd(int argc, char *argv[],
   // Parse command line arguments (may exit for --help or --version)
   err = cchd_parse_args(argc, argv, *config);
   if (err != CCHD_SUCCESS) {
-    cchd_config_destroy(*config);
     return err;
   }
 
@@ -72,7 +72,6 @@ static cchd_error initialize_cchd(int argc, char *argv[],
       fprintf(stderr, "Error: No valid server URLs configured\n");
       fprintf(stderr, "Use --server to specify a server URL\n");
     }
-    cchd_config_destroy(*config);
     return CCHD_ERROR_INVALID_URL;
   }
 
@@ -94,7 +93,6 @@ static cchd_error initialize_cchd(int argc, char *argv[],
   // Initialize HTTP subsystem
   err = cchd_http_init();
   if (err != CCHD_SUCCESS) {
-    cchd_config_destroy(*config);
     return err;
   }
 
@@ -106,131 +104,108 @@ static cchd_error initialize_cchd(int argc, char *argv[],
     exit(0);
   }
 
-  return CCHD_SUCCESS;
-}
-
-static char *read_and_validate_input(const cchd_config_t *config,
-                                     const char *program_name) {
-  (void)program_name;  // Unused parameter
-  if (cchd_config_is_no_input(config)) {
-    if (!cchd_config_is_quiet(config)) {
+  if (cchd_config_is_no_input(*config)) {
+    if (!cchd_config_is_quiet(*config)) {
       fprintf(stderr, "No input mode - exiting\n");
     }
     exit(0);
   }
 
-  char *input = cchd_read_input_from_stdin();
+  return CCHD_SUCCESS;
+}
+
+static cchd_error check_input(const char *input, const cchd_config_t *config) {
+  const bool silent =
+      cchd_config_is_quiet(config) || cchd_config_is_json_output(config);
   if (input == NULL) {
-    if (!cchd_config_is_quiet(config) && !cchd_config_is_json_output(config)) {
+    if (!silent) {
       const char *red = cchd_use_colors(config) ? COLOR_RED : "";
       const char *reset = cchd_use_colors(config) ? COLOR_RESET : "";
       fprintf(stderr, "%sError reading input from stdin%s\n", red, reset);
     }
-    exit(CCHD_ERROR_IO);
+    return CCHD_ERROR_IO;
   }
-
   if (strlen(input) == 0) {
-    if (!cchd_config_is_quiet(config) && !cchd_config_is_json_output(config)) {
+    if (!silent) {
       fprintf(stderr, "Error: Empty input\n");
       fprintf(stderr, "Expected JSON hook event on stdin\n");
     }
-    cchd_secure_free(input, strlen(input) + 1);
-    exit(CCHD_ERROR_INVALID_JSON);
+    return CCHD_ERROR_INVALID_JSON;
   }
-
-  return input;
+  return CCHD_SUCCESS;
 }
 
-static char *transform_input_json(const char *input_json_string,
-                                  const cchd_config_t *config,
-                                  const char *program_name,
-                                  size_t input_capacity) {
-  (void)program_name;  // Unused parameter
-  char *protocol_json =
-      cchd_process_input_to_protocol(input_json_string, config);
-  if (protocol_json == NULL) {
-    // The error has already been reported by cchd_process_input_to_protocol
-    // Check if it's a validation error (valid JSON but missing fields)
-    // by trying to parse the JSON before freeing it
-    yyjson_doc *test_doc =
-        yyjson_read(input_json_string, strlen(input_json_string), 0);
-    cchd_secure_free((char *)input_json_string, input_capacity);
-
-    if (test_doc != NULL) {
-      // JSON is valid but validation failed
-      yyjson_doc_free(test_doc);
-      exit(CCHD_ERROR_INVALID_HOOK);
-    } else {
-      // JSON parse error
-      exit(CCHD_ERROR_INVALID_JSON);
-    }
+static cchd_error transform_input_json(const char *input_json_string,
+                                       const cchd_config_t *config,
+                                       char **protocol_json) {
+  *protocol_json = cchd_process_input_to_protocol(input_json_string, config);
+  if (*protocol_json != NULL) {
+    return CCHD_SUCCESS;
   }
-  return protocol_json;
+  // The error has already been reported by cchd_process_input_to_protocol.
+  // Valid JSON means that the hook fields were wrong.
+  yyjson_doc *test_doc =
+      yyjson_read(input_json_string, strlen(input_json_string), 0);
+  const cchd_error err =
+      test_doc != NULL ? CCHD_ERROR_INVALID_HOOK : CCHD_ERROR_INVALID_JSON;
+  yyjson_doc_free(test_doc);
+  return err;
 }
 
-static int32_t process_request_and_response(const cchd_config_t *config,
-                                            const char *protocol_json_string,
-                                            char **modified_output_json,
-                                            bool *suppress_output,
-                                            const char *program_name) {
-  cchd_response_buffer_t server_response = {
-      .data = NULL, .size = 0, .capacity = 0};
-  int32_t server_http_status = cchd_send_request_to_server(
-      config, protocol_json_string, &server_response, program_name);
+static cchd_error ask_server(const cchd_config_t *config,
+                             const char *protocol_json_string,
+                             const char *program_name, cchd_answer_t *answer) {
+  cchd_response_buffer_t response = {.data = NULL, .size = 0, .capacity = 0};
+  const int32_t http_status = cchd_send_request_to_server(
+      config, protocol_json_string, &response, program_name);
 
-  int32_t program_exit_code = 0;
-
-  if (server_http_status == 200 && server_response.data != NULL) {
-    cchd_error err = cchd_process_server_response(
-        server_response.data, modified_output_json, config, suppress_output,
-        server_http_status, &program_exit_code);
-    if (err != CCHD_SUCCESS) {
-      LOG_ERROR("Failed to process server response: %s", cchd_strerror(err));
-    }
-  } else if (!cchd_config_is_fail_open(config)) {
-    if (!cchd_config_is_quiet(config)) {
-      fprintf(stderr, "Error: Server unavailable (fail-closed mode)\n\n");
-      fprintf(stderr, "The operation was blocked because the server");
-      if (cchd_config_get_server_count(config) > 1) {
-        fprintf(stderr, "s are not responding:\n");
-        for (size_t i = 0; i < cchd_config_get_server_count(config); i++) {
-          fprintf(stderr, "  • %s\n", cchd_config_get_server_url(config, i));
-        }
-        fprintf(stderr, "\n");
-      } else {
-        fprintf(stderr, " at\n%s is not responding.\n\n",
-                cchd_config_get_server_url(config, 0));
-      }
-      fprintf(stderr, "To allow operations when server is down:\n");
-      fprintf(stderr, "  • Remove the --fail-closed flag\n");
-      fprintf(stderr, "  • Or fix the server connection\n");
-    }
-    // Map negative error codes
-    if (server_http_status < 0) {
-      program_exit_code = -server_http_status;
-    } else {
-      program_exit_code = CCHD_ERROR_BLOCKED;
-    }
-    *suppress_output = true;
+  cchd_error err = CCHD_ERROR_ALL_SERVERS_FAILED;
+  if (http_status == 200 && response.data != NULL) {
+    err = cchd_process_server_response(response.data, answer);
+  }
+  if (response.data != NULL) {
+    cchd_secure_free(response.data, response.capacity);
   }
 
-  if (server_response.data != NULL) {
-    cchd_secure_free(server_response.data, server_response.capacity);
+  if (err != CCHD_SUCCESS && !cchd_config_is_fail_open(config) &&
+      !cchd_config_is_quiet(config)) {
+    fprintf(stderr, "Error: No usable answer from the hook server:\n");
+    for (size_t i = 0; i < cchd_config_get_server_count(config); i++) {
+      fprintf(stderr, "  • %s\n", cchd_config_get_server_url(config, i));
+    }
+    fprintf(stderr, "To allow operations when that happens:\n");
+    fprintf(stderr, "  • Add the --fail-open flag\n");
+    fprintf(stderr, "  • Or fix the server connection\n");
   }
-
-  return program_exit_code;
+  return err;
 }
 
-static void cleanup_resources(char *input_json_string,
-                              size_t input_json_capacity,
-                              char *modified_output_json,
-                              cchd_config_t *config) {
-  cchd_secure_free(input_json_string, input_json_capacity);
-  if (modified_output_json != NULL) {
-    cchd_secure_free(modified_output_json, strlen(modified_output_json) + 1);
+// cchd could not get a decision. Without --fail-open that blocks, whatever went
+// wrong: exiting with the error code itself would let Claude Code go on.
+static int32_t write_failure(cchd_error err, bool server_failed,
+                             const char *event_name,
+                             const char *input_json_string,
+                             const cchd_config_t *config) {
+  cchd_answer_t answer = {0};
+
+  if (cchd_config_is_fail_open(config)) {
+    return server_failed ? cchd_write_answer(&answer, event_name,
+                                             input_json_string, config)
+                         : (int32_t)err;
   }
-  cchd_http_cleanup();
-  cchd_config_destroy(config);
+  // Blocking these would keep Claude working until the server is back. Claude
+  // Code's own "onFailure": "block" leaves them out for the same reason.
+  if (cchd_block_keeps_claude_working(event_name)) {
+    return err;
+  }
+
+  char reason[256];
+  snprintf(reason, sizeof(reason),
+           "cchd could not check this with the hook server: %s",
+           cchd_strerror(err));
+  answer.decision = CCHD_DECISION_BLOCK;
+  answer.reason = reason;
+  return cchd_write_answer(&answer, event_name, input_json_string, config);
 }
 
 int main(int argc, char *argv[]) {
@@ -248,35 +223,51 @@ int main(int argc, char *argv[]) {
   // Initialize configuration
   cchd_config_t *config = NULL;
   cchd_error err = initialize_cchd(argc, argv, &config);
-  if (err != CCHD_SUCCESS) {
-    return err;
+  if (err != CCHD_SUCCESS && isatty(STDIN_FILENO)) {
+    cchd_config_destroy(config);
+    return CCHD_ERROR_BLOCKED;
   }
 
-  // Read and validate input
-  char *input_json_string = read_and_validate_input(config, argv[0]);
-  size_t input_json_len = strlen(input_json_string);
-  size_t input_json_capacity = input_json_len + 1;
+  // Read the event even after a configuration error, because what a failure has
+  // to do depends on the event.
+  char *input_json_string = cchd_read_input_from_stdin();
+  char *event_name = cchd_hook_event_name(input_json_string);
+  if (err == CCHD_SUCCESS) {
+    err = check_input(input_json_string, config);
+  }
 
-  // Transform input to protocol format
-  char *protocol_json_string = transform_input_json(
-      input_json_string, config, argv[0], input_json_capacity);
-  size_t protocol_json_len = strlen(protocol_json_string);
+  char *protocol_json_string = NULL;
+  if (err == CCHD_SUCCESS) {
+    err =
+        transform_input_json(input_json_string, config, &protocol_json_string);
+  }
 
-  // Process request and response
-  char *modified_output_json = NULL;
-  bool suppress_output = false;
-  int32_t program_exit_code = process_request_and_response(
-      config, protocol_json_string, &modified_output_json, &suppress_output,
-      argv[0]);
-  cchd_secure_free(protocol_json_string, protocol_json_len + 1);
-
-  // Handle output
-  cchd_handle_output(suppress_output, modified_output_json, input_json_string,
-                     config, program_exit_code);
+  int32_t program_exit_code;
+  if (err != CCHD_SUCCESS) {
+    program_exit_code =
+        write_failure(err, false, event_name, input_json_string, config);
+  } else {
+    cchd_answer_t answer = {0};
+    err = ask_server(config, protocol_json_string, argv[0], &answer);
+    program_exit_code =
+        err == CCHD_SUCCESS
+            ? cchd_write_answer(&answer, event_name, input_json_string, config)
+            : write_failure(err, true, event_name, input_json_string, config);
+    cchd_answer_free(&answer);
+  }
 
   // Cleanup resources
-  cleanup_resources(input_json_string, input_json_capacity,
-                    modified_output_json, config);
+  if (protocol_json_string != NULL) {
+    cchd_secure_free(protocol_json_string, strlen(protocol_json_string) + 1);
+  }
+  if (event_name != NULL) {
+    cchd_secure_free(event_name, strlen(event_name) + 1);
+  }
+  if (input_json_string != NULL) {
+    cchd_secure_free(input_json_string, strlen(input_json_string) + 1);
+  }
+  cchd_http_cleanup();
+  cchd_config_destroy(config);
 
   // Calculate total processing time
   clock_gettime(CLOCK_MONOTONIC, &end_time);

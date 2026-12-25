@@ -1,10 +1,10 @@
 /*
  * Output handling for CCHD.
  * 
- * Manages output formatting to support multiple output modes (JSON, plain text, quiet).
- * The module ensures proper formatting based on configuration while maintaining
- * compatibility with downstream tools expecting specific formats. Output goes to
- * stdout for pipeline integration, with errors going to stderr.
+ * Tells Claude Code what the server decided. Claude Code reads two things from a
+ * command hook: the exit code and one JSON object on stdout. Only exit code 2
+ * blocks. Every other code except 0 is an error that Claude Code reports and then
+ * ignores. See https://code.claude.com/docs/en/hooks#exit-code-output
  */
 
 #pragma once
@@ -13,15 +13,15 @@
 #include <stdint.h>
 
 #include "../core/types.h"
+#include "../protocol/json.h"
 
-// Forward declaration prevents circular dependency with config.h.
-// Allows output module to respect config settings without tight coupling.
-typedef struct cchd_config cchd_config_t;
+// Print the answer in the form Claude Code expects for this event and return the
+// exit code for the process. With --json or --plain, stdout keeps its own format,
+// so the exit code alone has to carry the decision. event_name may be NULL.
+CCHD_NODISCARD int32_t cchd_write_answer(const cchd_answer_t *answer,
+                                         const char *event_name,
+                                         const char *input_json_string,
+                                         const cchd_config_t *config);
 
-// Output the appropriate response based on configuration and exit code.
-// Handles modified output from server, original input passthrough, or error responses.
-// The suppress_output flag allows hooks to block all output for security reasons.
-// Exit code determines whether to output success or error formatting.
-void cchd_handle_output(bool suppress_output, const char *modified_output_json,
-                        const char *input_json_string,
-                        const cchd_config_t *config, int32_t exit_code);
+// For these events, "block" makes Claude keep working instead of ending its turn.
+bool cchd_block_keeps_claude_working(const char *event_name);

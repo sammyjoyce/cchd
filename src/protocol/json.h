@@ -32,11 +32,30 @@ CCHD_NODISCARD char *cchd_generate_rfc3339_timestamp(void);
 CCHD_NODISCARD char *cchd_process_input_to_protocol(
     const char *input_json_string, const cchd_config_t *config);
 
-// Process server response and extract action directives.
-// Parses response JSON and handles action fields (exit_code, output, suppress_output).
-// Updates provided pointers with results. Returns error code if response is invalid.
-// This careful parsing ensures we only act on valid server instructions.
+// What the server wants, ordered by strictness. When one response carries several
+// decisions, the strictest one counts.
+typedef enum {
+  CCHD_DECISION_ALLOW = 0,  // "allow", "approve", "modify", or no decision
+  CCHD_DECISION_ASK,        // "ask"
+  CCHD_DECISION_BLOCK,      // "block" or "deny"
+  CCHD_DECISION_STOP,       // "continue": false
+} cchd_decision;
+
+typedef struct {
+  cchd_decision decision;
+  char *reason;         // From cchd_secure_strdup, NULL when there is none.
+  char *modified_data;  // JSON text of modified_data, NULL without "modify".
+  bool suppress_output;
+} cchd_answer_t;
+
+// Read the server's response into answer, which must be zeroed.
+// Returns an error for a response that cchd can't understand. The caller has to
+// treat that like a server that didn't answer, never as an "allow".
 CCHD_NODISCARD cchd_error cchd_process_server_response(
-    const char *response_data, char **modified_output_ptr,
-    const cchd_config_t *config, bool *suppress_output_ptr,
-    int32_t server_http_status, int32_t *exit_code_out);
+    const char *response_data, cchd_answer_t *answer);
+
+void cchd_answer_free(cchd_answer_t *answer);
+
+// Get the event name from the hook input, NULL when it can't be read.
+// Caller must free the returned string with cchd_secure_free.
+CCHD_NODISCARD char *cchd_hook_event_name(const char *input_json_string);

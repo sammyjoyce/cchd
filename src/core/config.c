@@ -152,6 +152,7 @@ cchd_error cchd_config_load_file(cchd_config_t *config, const char *path) {
           // Clear existing servers
           for (size_t i = 0; i < config->server_count; i++) {
             free(config->server_urls[i]);
+            config->server_urls[i] = NULL;
           }
           config->server_count = 0;
 
@@ -249,6 +250,7 @@ cchd_error cchd_config_load_args(cchd_config_t *config, int argc,
         // Clear existing servers
         for (size_t j = 0; j < config->server_count; j++) {
           free(config->server_urls[j]);
+          config->server_urls[j] = NULL;
         }
         config->server_count = 0;
 

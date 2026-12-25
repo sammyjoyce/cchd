@@ -4,6 +4,7 @@ const testing = std.testing;
 // Zig only runs the tests of a file that a test block refers to. An unused import,
 // even a pub one, is skipped without a word.
 test {
+    _ = @import("blocking.zig");
     _ = @import("integration.zig");
     _ = @import("init.zig");
     _ = @import("init_unit.zig");

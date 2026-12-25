@@ -128,228 +128,131 @@ char *cchd_process_input_to_protocol(const char *input_json_string,
   return secure_json;
 }
 
-static void parse_base_response(yyjson_val *response_root, bool *continue_out,
-                                bool *suppress_output_out,
-                                const char **stop_reason_out) {
-  if (response_root == NULL || continue_out == NULL ||
-      suppress_output_out == NULL || stop_reason_out == NULL ||
-      !yyjson_is_obj(response_root)) {
-    LOG_ERROR("Invalid parameters in parse_base_response");
-    return;
+// Reads one decision field. A missing, null or empty value is no decision.
+// Returns false for a value that cchd doesn't know.
+static bool read_decision(yyjson_val *value, cchd_decision *decision) {
+  *decision = CCHD_DECISION_ALLOW;
+  if (value == NULL || yyjson_is_null(value) || yyjson_equals_str(value, "") ||
+      yyjson_equals_str(value, "allow") ||
+      yyjson_equals_str(value, "approve") ||
+      yyjson_equals_str(value, "modify")) {
+    return true;
   }
-
-  yyjson_val *continue_value = yyjson_obj_get(response_root, "continue");
-  if (yyjson_is_bool(continue_value)) {
-    *continue_out = yyjson_get_bool(continue_value);
-  } else {
-    *continue_out = true;
+  if (yyjson_equals_str(value, "block") || yyjson_equals_str(value, "deny")) {
+    *decision = CCHD_DECISION_BLOCK;
+    return true;
   }
-
-  yyjson_val *stop_reason_value = yyjson_obj_get(response_root, "stopReason");
-  if (yyjson_is_str(stop_reason_value)) {
-    *stop_reason_out = yyjson_get_str(stop_reason_value);
-  } else {
-    *stop_reason_out = NULL;
+  if (yyjson_equals_str(value, "ask")) {
+    *decision = CCHD_DECISION_ASK;
+    return true;
   }
-
-  yyjson_val *suppress_output_value =
-      yyjson_obj_get(response_root, "suppressOutput");
-  if (yyjson_is_bool(suppress_output_value)) {
-    *suppress_output_out = yyjson_get_bool(suppress_output_value);
-  } else {
-    *suppress_output_out = false;
-  }
+  return false;
 }
 
-static const char *parse_decision(yyjson_val *response_root) {
-  if (response_root == NULL || !yyjson_is_obj(response_root)) {
-    LOG_ERROR("Invalid parameters in parse_decision");
-    return NULL;
-  }
-
-  yyjson_val *decision_value = yyjson_obj_get(response_root, "decision");
-  if (yyjson_is_str(decision_value)) {
-    return yyjson_get_str(decision_value);
-  }
-  return NULL;
-}
-
-static void handle_decision(const char *decision, yyjson_val *response_root,
-                            int32_t *exit_code_out) {
-  if (decision == NULL || response_root == NULL || exit_code_out == NULL ||
-      strlen(decision) == 0) {
-    LOG_ERROR("Invalid parameters in handle_decision");
-    if (exit_code_out != NULL) {
-      *exit_code_out = 1;
-    }
-    return;
-  }
-
-  const char *reason = NULL;
-  yyjson_val *reason_value = yyjson_obj_get(response_root, "reason");
-  if (yyjson_is_str(reason_value)) {
-    reason = yyjson_get_str(reason_value);
-  }
-
-  if (strcmp(decision, "block") == 0) {
-    *exit_code_out = 1;
-    if (reason) {
-      fprintf(stderr, "✗ Blocked: %s\n", reason);
-    }
-  } else if (strcmp(decision, "approve") == 0 ||
-             strcmp(decision, "allow") == 0) {
-    *exit_code_out = 0;
-    if (reason) {
-      fprintf(stderr, "✓ Allowed: %s\n", reason);
-    }
-  }
-}
-
-static void handle_modify(yyjson_val *response_root,
-                          char **modified_output_ptr) {
-  if (response_root == NULL || modified_output_ptr == NULL ||
-      !yyjson_is_obj(response_root)) {
-    LOG_ERROR("Invalid parameters in handle_modify");
-    return;
-  }
-
-  yyjson_val *modified_value = yyjson_obj_get(response_root, "modified_data");
-  if (modified_value != NULL) {
-    size_t json_len = 0;
-    char *json_str = yyjson_val_write(modified_value, 0, &json_len);
-    if (json_str != NULL) {
-      char *secure_json = cchd_secure_malloc(json_len + 1);
-      if (secure_json != NULL) {
-        memcpy(secure_json, json_str, json_len + 1);
-        *modified_output_ptr = secure_json;
-      }
-      free(json_str);
-    }
-  }
-}
-
-static void handle_hook_specific(yyjson_val *response_root,
-                                 int32_t *exit_code_out) {
-  if (response_root == NULL || exit_code_out == NULL ||
-      !yyjson_is_obj(response_root)) {
-    LOG_ERROR("Invalid parameters in handle_hook_specific");
-    if (exit_code_out != NULL) {
-      *exit_code_out = 1;
-    }
-    return;
-  }
-
-  yyjson_val *hook_specific =
-      yyjson_obj_get(response_root, "hookSpecificOutput");
-  if (hook_specific && yyjson_is_obj(hook_specific)) {
-    yyjson_val *hook_name = yyjson_obj_get(hook_specific, "hookEventName");
-    if (yyjson_is_str(hook_name) &&
-        strcmp(yyjson_get_str(hook_name), "PreToolUse") == 0) {
-      yyjson_val *perm_decision =
-          yyjson_obj_get(hook_specific, "permissionDecision");
-      if (yyjson_is_str(perm_decision)) {
-        const char *perm = yyjson_get_str(perm_decision);
-        yyjson_val *perm_reason =
-            yyjson_obj_get(hook_specific, "permissionDecisionReason");
-        const char *reason =
-            yyjson_is_str(perm_reason) ? yyjson_get_str(perm_reason) : NULL;
-
-        if (strcmp(perm, "deny") == 0) {
-          *exit_code_out = 1;
-          if (reason) {
-            fprintf(stderr, "✗ Denied: %s\n", reason);
-          }
-        } else if (strcmp(perm, "allow") == 0) {
-          *exit_code_out = 0;
-          if (reason) {
-            fprintf(stderr, "✓ Allowed: %s\n", reason);
-          }
-        } else if (strcmp(perm, "ask") == 0) {
-          *exit_code_out = 2;
-          if (reason) {
-            fprintf(stderr, "⚠ User approval required: %s\n", reason);
-          }
-        }
-      }
-    }
-  }
+static char *copy_json(yyjson_val *value) {
+  char *json = yyjson_val_write(value, 0, NULL);
+  char *copy = cchd_secure_strdup(json);
+  free(json);
+  return copy;
 }
 
 cchd_error cchd_process_server_response(const char *response_data,
-                                        char **modified_output_ptr,
-                                        const cchd_config_t *config,
-                                        bool *suppress_output_ptr,
-                                        int32_t server_http_status,
-                                        int32_t *exit_code_out) {
-  if (response_data == NULL || modified_output_ptr == NULL || config == NULL ||
-      suppress_output_ptr == NULL || exit_code_out == NULL ||
-      strlen(response_data) == 0) {
-    LOG_ERROR("Invalid parameters in process_server_response");
-    *exit_code_out = cchd_config_is_fail_open(config) ? 0 : 1;
-    return CCHD_ERROR_INVALID_ARG;
-  }
+                                        cchd_answer_t *answer) {
+  CHECK_NULL(response_data, CCHD_ERROR_INVALID_ARG);
+  CHECK_NULL(answer, CCHD_ERROR_INVALID_ARG);
 
-  if (server_http_status >= 400 && server_http_status < 500) {
-    LOG_ERROR("Client error from server: HTTP %d", server_http_status);
-    *exit_code_out = 1;
-    return CCHD_ERROR_HTTP_CLIENT;
-  }
-
-  if (server_http_status >= 500) {
-    LOG_ERROR("Server error: HTTP %d", server_http_status);
-    *exit_code_out = cchd_config_is_fail_open(config) ? 0 : 1;
-    return CCHD_ERROR_HTTP_SERVER;
-  }
-
-  *modified_output_ptr = NULL;
-  *suppress_output_ptr = false;
-
-  yyjson_doc *response_doc =
-      yyjson_read(response_data, strlen(response_data), 0);
-  if (response_doc == NULL) {
-    *exit_code_out = cchd_config_is_fail_open(config) ? 0 : 1;
+  yyjson_doc *doc = yyjson_read(response_data, strlen(response_data), 0);
+  if (doc == NULL) {
     return CCHD_ERROR_INVALID_JSON;
   }
-
-  yyjson_val *response_root = yyjson_doc_get_root(response_doc);
-  if (response_root == NULL || !yyjson_is_obj(response_root)) {
-    yyjson_doc_free(response_doc);
-    *exit_code_out = cchd_config_is_fail_open(config) ? 0 : 1;
+  yyjson_val *root = yyjson_doc_get_root(doc);
+  if (!yyjson_is_obj(root)) {
+    yyjson_doc_free(doc);
     return CCHD_ERROR_SERVER_INVALID;
   }
 
-  bool should_continue = true;
-  bool suppress_output = false;
-  const char *stop_reason = NULL;
-  parse_base_response(response_root, &should_continue, &suppress_output,
-                      &stop_reason);
+  yyjson_val *specific = yyjson_obj_get(root, "hookSpecificOutput");
+  yyjson_val *permission = yyjson_obj_get(specific, "decision");
+  const struct {
+    yyjson_val *decision;
+    yyjson_val *reason;
+  } fields[] = {
+      {yyjson_obj_get(root, "decision"), yyjson_obj_get(root, "reason")},
+      // PreToolUse
+      {yyjson_obj_get(specific, "permissionDecision"),
+       yyjson_obj_get(specific, "permissionDecisionReason")},
+      // PermissionRequest
+      {yyjson_obj_get(permission, "behavior"),
+       yyjson_obj_get(permission, "message")},
+  };
 
-  if (!should_continue) {
-    if (stop_reason) {
-      fprintf(stderr, "Stopped: %s\n", stop_reason);
+  bool understood = true;
+  const char *reason = NULL;
+  for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+    cchd_decision decision;
+    if (!read_decision(fields[i].decision, &decision)) {
+      understood = false;
+      continue;
     }
-    yyjson_doc_free(response_doc);
-    *exit_code_out = 1;
-    return CCHD_SUCCESS;
-  }
-
-  if (suppress_output) {
-    *suppress_output_ptr = true;
-  }
-
-  *exit_code_out = 0;
-
-  const char *decision = parse_decision(response_root);
-  if (decision != NULL) {
-    if (strcmp(decision, "modify") == 0) {
-      handle_modify(response_root, modified_output_ptr);
-    } else {
-      handle_decision(decision, response_root, exit_code_out);
+    const char *field_reason = yyjson_get_str(fields[i].reason);
+    if (decision > answer->decision) {
+      answer->decision = decision;
+      reason = field_reason;
+    } else if (decision == answer->decision && reason == NULL) {
+      reason = field_reason;
     }
   }
 
-  handle_hook_specific(response_root, exit_code_out);
+  yyjson_val *continue_value = yyjson_obj_get(root, "continue");
+  if (yyjson_is_bool(continue_value) && !yyjson_get_bool(continue_value)) {
+    answer->decision = CCHD_DECISION_STOP;
+    const char *stop_reason =
+        yyjson_get_str(yyjson_obj_get(root, "stopReason"));
+    if (stop_reason != NULL) {
+      reason = stop_reason;
+    }
+  }
 
-  yyjson_doc_free(response_doc);
+  // An unknown decision must not pass as "allow", but a clear "block" next to
+  // it still counts.
+  if (!understood && answer->decision < CCHD_DECISION_BLOCK) {
+    yyjson_doc_free(doc);
+    return CCHD_ERROR_SERVER_INVALID;
+  }
+
+  answer->reason = cchd_secure_strdup(reason);
+  answer->suppress_output =
+      yyjson_get_bool(yyjson_obj_get(root, "suppressOutput"));
+  yyjson_val *modified = yyjson_obj_get(root, "modified_data");
+  if (modified != NULL && yyjson_equals_str(fields[0].decision, "modify")) {
+    answer->modified_data = copy_json(modified);
+  }
+
+  yyjson_doc_free(doc);
   return CCHD_SUCCESS;
+}
+
+void cchd_answer_free(cchd_answer_t *answer) {
+  if (answer == NULL) {
+    return;
+  }
+  if (answer->reason != NULL) {
+    cchd_secure_free(answer->reason, strlen(answer->reason) + 1);
+  }
+  if (answer->modified_data != NULL) {
+    cchd_secure_free(answer->modified_data, strlen(answer->modified_data) + 1);
+  }
+  *answer = (cchd_answer_t){0};
+}
+
+char *cchd_hook_event_name(const char *input_json_string) {
+  if (input_json_string == NULL) {
+    return NULL;
+  }
+  yyjson_doc *doc =
+      yyjson_read(input_json_string, strlen(input_json_string), 0);
+  char *event_name = cchd_secure_strdup(yyjson_get_str(
+      yyjson_obj_get(yyjson_doc_get_root(doc), "hook_event_name")));
+  yyjson_doc_free(doc);
+  return event_name;
 }
