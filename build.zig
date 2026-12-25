@@ -4,7 +4,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const version_str = "0.2.0";
+    const version_str = "0.2.1";
 
     // Template filenames
     const template_python = "quickstart-python.py";
