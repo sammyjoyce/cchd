@@ -11,10 +11,21 @@
 #include <unistd.h>
 
 #include "../core/config.h"
+#include "../protocol/json.h"
 #include "../utils/colors.h"
 #include "../utils/logging.h"
 #include "../utils/memory.h"
 #include "retry.h"
+
+static bool says_block(const cchd_response_buffer_t *response) {
+  cchd_answer_t answer = {0};
+  const bool blocks =
+      response->data != NULL &&
+      cchd_process_server_response(response->data, &answer) == CCHD_SUCCESS &&
+      answer.decision >= CCHD_DECISION_BLOCK;
+  cchd_answer_free(&answer);
+  return blocks;
+}
 
 // Global curl handle for connection reuse
 static CURL *g_curl_handle = nullptr;
@@ -337,7 +348,9 @@ int32_t cchd_send_request_to_server(const cchd_config_t *config,
 
       last_http_status = http_status;
 
-      if (http_status == 200) {
+      // A block counts with any status. Otherwise the next server could overrule it.
+      if (http_status == 200 ||
+          (http_status > 0 && says_block(server_response))) {
         if (!cchd_config_is_quiet(config) &&
             !cchd_config_is_json_output(config) && server_idx > 0) {
           fprintf(stderr, "Successfully connected to fallback server\n");

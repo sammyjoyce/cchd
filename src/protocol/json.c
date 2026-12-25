@@ -128,11 +128,15 @@ char *cchd_process_input_to_protocol(const char *input_json_string,
   return secure_json;
 }
 
+static bool is_missing(yyjson_val *value) {
+  return value == NULL || yyjson_is_null(value);
+}
+
 // Reads one decision field. A missing, null or empty value is no decision.
 // Returns false for a value that cchd doesn't know.
 static bool read_decision(yyjson_val *value, cchd_decision *decision) {
   *decision = CCHD_DECISION_ALLOW;
-  if (value == NULL || yyjson_is_null(value) || yyjson_equals_str(value, "") ||
+  if (is_missing(value) || yyjson_equals_str(value, "") ||
       yyjson_equals_str(value, "allow") ||
       yyjson_equals_str(value, "approve") ||
       yyjson_equals_str(value, "modify")) {
@@ -147,6 +151,88 @@ static bool read_decision(yyjson_val *value, cchd_decision *decision) {
     return true;
   }
   return false;
+}
+
+// What an answer says, collected from all its fields.
+typedef struct {
+  cchd_decision decision;
+  const char *reason;
+  // False when something that looks like a decision is unknown, in the wrong
+  // place, of the wrong type, or there twice.
+  bool understood;
+} reading_t;
+
+// Reads every value of a decision field, because JSON may repeat a key.
+static void read_decisions(yyjson_val *object, const char *name,
+                           const char *reason_name, reading_t *reading) {
+  const char *reason = yyjson_get_str(yyjson_obj_get(object, reason_name));
+  size_t found = 0;
+  yyjson_obj_iter iter;
+  yyjson_obj_iter_init(object, &iter);
+  for (yyjson_val *key; (key = yyjson_obj_iter_next(&iter)) != NULL;) {
+    if (!yyjson_equals_str(key, name)) {
+      continue;
+    }
+    cchd_decision decision;
+    if (!read_decision(yyjson_obj_iter_get_val(key), &decision) ||
+        ++found > 1) {
+      reading->understood = false;
+    }
+    if (decision > reading->decision) {
+      reading->decision = decision;
+      reading->reason = reason;
+    } else if (decision == reading->decision && reading->reason == NULL) {
+      reading->reason = reason;
+    }
+  }
+}
+
+static void read_hook_specific_output(yyjson_val *specific,
+                                      reading_t *reading) {
+  // PreToolUse
+  read_decisions(specific, "permissionDecision", "permissionDecisionReason",
+                 reading);
+  // PermissionRequest
+  yyjson_val *permission = yyjson_obj_get(specific, "decision");
+  read_decisions(permission, "behavior", "message", reading);
+  if ((!is_missing(specific) && !yyjson_is_obj(specific)) ||
+      (!is_missing(permission) && !yyjson_is_obj(permission))) {
+    reading->understood = false;
+  }
+}
+
+static void read_answer(yyjson_val *root, reading_t *reading) {
+  read_decisions(root, "decision", "reason", reading);
+
+  size_t outputs = 0;
+  size_t continues = 0;
+  yyjson_obj_iter iter;
+  yyjson_obj_iter_init(root, &iter);
+  for (yyjson_val *key; (key = yyjson_obj_iter_next(&iter)) != NULL;) {
+    yyjson_val *value = yyjson_obj_iter_get_val(key);
+    if (yyjson_equals_str(key, "hookSpecificOutput")) {
+      read_hook_specific_output(value, reading);
+      outputs++;
+    } else if (yyjson_equals_str(key, "continue")) {
+      if (yyjson_is_false(value)) {
+        reading->decision = CCHD_DECISION_STOP;
+      } else if (!is_missing(value) && !yyjson_is_true(value)) {
+        reading->understood = false;
+      }
+      continues++;
+    } else if (yyjson_equals_str(key, "permissionDecision") &&
+               !is_missing(value)) {
+      reading->understood = false;  // It belongs in hookSpecificOutput.
+    }
+  }
+  if (outputs > 1 || continues > 1) {
+    reading->understood = false;
+  }
+
+  const char *stop_reason = yyjson_get_str(yyjson_obj_get(root, "stopReason"));
+  if (reading->decision == CCHD_DECISION_STOP && stop_reason != NULL) {
+    reading->reason = stop_reason;
+  }
 }
 
 static char *copy_json(yyjson_val *value) {
@@ -171,60 +257,22 @@ cchd_error cchd_process_server_response(const char *response_data,
     return CCHD_ERROR_SERVER_INVALID;
   }
 
-  yyjson_val *specific = yyjson_obj_get(root, "hookSpecificOutput");
-  yyjson_val *permission = yyjson_obj_get(specific, "decision");
-  const struct {
-    yyjson_val *decision;
-    yyjson_val *reason;
-  } fields[] = {
-      {yyjson_obj_get(root, "decision"), yyjson_obj_get(root, "reason")},
-      // PreToolUse
-      {yyjson_obj_get(specific, "permissionDecision"),
-       yyjson_obj_get(specific, "permissionDecisionReason")},
-      // PermissionRequest
-      {yyjson_obj_get(permission, "behavior"),
-       yyjson_obj_get(permission, "message")},
-  };
+  reading_t reading = {.understood = true};
+  read_answer(root, &reading);
 
-  bool understood = true;
-  const char *reason = NULL;
-  for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
-    cchd_decision decision;
-    if (!read_decision(fields[i].decision, &decision)) {
-      understood = false;
-      continue;
-    }
-    const char *field_reason = yyjson_get_str(fields[i].reason);
-    if (decision > answer->decision) {
-      answer->decision = decision;
-      reason = field_reason;
-    } else if (decision == answer->decision && reason == NULL) {
-      reason = field_reason;
-    }
-  }
-
-  yyjson_val *continue_value = yyjson_obj_get(root, "continue");
-  if (yyjson_is_bool(continue_value) && !yyjson_get_bool(continue_value)) {
-    answer->decision = CCHD_DECISION_STOP;
-    const char *stop_reason =
-        yyjson_get_str(yyjson_obj_get(root, "stopReason"));
-    if (stop_reason != NULL) {
-      reason = stop_reason;
-    }
-  }
-
-  // An unknown decision must not pass as "allow", but a clear "block" next to
-  // it still counts.
-  if (!understood && answer->decision < CCHD_DECISION_BLOCK) {
+  // A mistake must not pass as "allow", but a clear "block" next to it still
+  // counts.
+  if (!reading.understood && reading.decision < CCHD_DECISION_BLOCK) {
     yyjson_doc_free(doc);
     return CCHD_ERROR_SERVER_INVALID;
   }
 
-  answer->reason = cchd_secure_strdup(reason);
+  answer->decision = reading.decision;
+  answer->reason = cchd_secure_strdup(reading.reason);
   answer->suppress_output =
       yyjson_get_bool(yyjson_obj_get(root, "suppressOutput"));
   yyjson_val *modified = yyjson_obj_get(root, "modified_data");
-  if (modified != NULL && yyjson_equals_str(fields[0].decision, "modify")) {
+  if (modified != NULL && yyjson_equals_str(yyjson_obj_get(root, "decision"), "modify")) {
     answer->modified_data = copy_json(modified);
   }
 

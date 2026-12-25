@@ -284,6 +284,14 @@ test "allow, modify and no decision go on" {
         ,
         \\{"version":"1.0"}
         ,
+        \\{}
+        ,
+        \\{"continue":true}
+        ,
+        \\{"continue":null,"permissionDecision":null,"hookSpecificOutput":null}
+        ,
+        \\{"hookSpecificOutput":{"hookEventName":"PreToolUse","decision":null}}
+        ,
         \\{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}
         ,
     };
@@ -338,6 +346,99 @@ test "without a usable answer cchd blocks, and goes on with --fail-open" {
     const open = try runCchd(pre_tool_use, &.{ "--server", no_server, "--fail-open" }, null);
     defer open.deinit();
     try expectCode(go_on, open, "no server, --fail-open");
+}
+
+test "a decision in the wrong place or form is no usable answer" {
+    const answers = [_][]const u8{
+        \\{"hookSpecificOutput":{"decision":"deny"}}
+        ,
+        \\{"hookSpecificOutput":{"decision":["deny"]}}
+        ,
+        \\{"hookSpecificOutput":"deny"}
+        ,
+        \\{"hookSpecificOutput":[{"permissionDecision":"deny"}]}
+        ,
+        \\{"permissionDecision":"deny","permissionDecisionReason":"not here"}
+        ,
+        \\{"decision":"allow","permissionDecision":"deny"}
+        ,
+        \\{"continue":"false"}
+        ,
+        \\{"continue":0}
+        ,
+        \\{"decision":"allow","decision":"allow"}
+        ,
+        \\{"continue":true,"continue":true}
+        ,
+    };
+    for (answers) |answer| {
+        const closed = try ask("200 OK", answer, pre_tool_use, &.{});
+        defer closed.deinit();
+        try expectCode(block, closed, answer);
+
+        const open = try ask("200 OK", answer, pre_tool_use, &.{"--fail-open"});
+        defer open.deinit();
+        try expectCode(go_on, open, answer);
+    }
+}
+
+test "a clear block counts next to a mistake, also with --fail-open" {
+    const answers = [_][]const u8{
+        \\{"decision":"allow","decision":"block"}
+        ,
+        \\{"decision":"block","decision":"allow"}
+        ,
+        \\{"continue":false,"continue":true}
+        ,
+        \\{"hookSpecificOutput":{"permissionDecision":"allow","permissionDecision":"deny"}}
+        ,
+        \\{"hookSpecificOutput":{"permissionDecision":"allow"},"hookSpecificOutput":{"permissionDecision":"deny"}}
+        ,
+        \\{"decision":"block","continue":"true"}
+        ,
+        \\{"decision":"block","hookSpecificOutput":"none"}
+        ,
+    };
+    for (answers) |answer| {
+        for ([_][]const []const u8{ &.{}, &.{"--fail-open"} }) |options| {
+            const run = try ask("200 OK", answer, pre_tool_use, options);
+            defer run.deinit();
+            try expectCode(block, run, answer);
+        }
+    }
+}
+
+test "a block with another status than 200 counts, also when the next server allows" {
+    const allocator = testing.allocator;
+    const answer =
+        \\{"decision":"block","reason":"not here"}
+    ;
+    for ([_][]const u8{ "403 Forbidden", "500 Internal Server Error" }) |status| {
+        var first: HookServer = undefined;
+        try first.start(status, answer);
+        defer first.stop();
+        var second: HookServer = undefined;
+        try second.start("200 OK", "{\"decision\":\"allow\"}");
+        defer second.stop();
+
+        var tmp = testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const config = try std.fmt.allocPrint(allocator, "{{\"server_urls\":[\"{s}\",\"{s}\"]}}", .{ first.url(), second.url() });
+        defer allocator.free(config);
+        try tmp.dir.writeFile(.{ .sub_path = "config.json", .data = config });
+        const path = try tmp.dir.realpathAlloc(allocator, "config.json");
+        defer allocator.free(path);
+        var env = try std.process.getEnvMap(allocator);
+        defer env.deinit();
+        try env.put("CCHD_CONFIG_PATH", path);
+
+        for ([_][]const []const u8{ &.{}, &.{"--fail-open"} }) |options| {
+            const run = try runCchd(pre_tool_use, options, &env);
+            defer run.deinit();
+            try expectCode(block, run, status);
+            try expectJson(run, &.{ "hookSpecificOutput", "permissionDecisionReason" }, "not here");
+        }
+    }
 }
 
 test "a dead server doesn't keep Claude working" {

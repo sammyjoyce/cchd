@@ -30,7 +30,8 @@ void cchd_http_cleanup(void);
 
 // Send request to server with automatic retry on transient failures.
 // Implements exponential backoff for server errors and immediate retry for
-// network errors. Returns the HTTP status code or negative error code.
+// network errors. Returns a negative error code, or the HTTP status when the
+// response counts: any response with status 200, and a block with any status.
 // The retry logic helps ensure reliability in unstable network conditions.
 CCHD_NODISCARD int32_t cchd_send_request_to_server(
     const cchd_config_t *config, const char *json_payload,

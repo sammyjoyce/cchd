@@ -160,7 +160,7 @@ static cchd_error ask_server(const cchd_config_t *config,
       config, protocol_json_string, &response, program_name);
 
   cchd_error err = CCHD_ERROR_ALL_SERVERS_FAILED;
-  if (http_status == 200 && response.data != NULL) {
+  if (http_status > 0 && response.data != NULL) {
     err = cchd_process_server_response(response.data, answer);
   }
   if (response.data != NULL) {
