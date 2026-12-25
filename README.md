@@ -30,7 +30,7 @@ This will:
 - Verify its signature if minisign is installed, and stop if it's wrong.
 - Install to `~/.cchd/bin` to avoid requiring sudo privileges.
 - Configure your shell PATH for immediate availability.
-- Setup `~/.claude/settings.json` with sensible defaults.
+- Create `~/.claude/settings.json` if you don't have one. It sends every prompt and tool call through cchd, so start your server before Claude Code: without a server, cchd blocks them all.
 
 There are builds for Linux on x86-64 and for macOS on Apple silicon. On other platforms, build from source.
 
