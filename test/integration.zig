@@ -260,7 +260,17 @@ fn testGoTemplate(allocator: std.mem.Allocator) !void {
     allocator.free(go_check.stdout);
     allocator.free(go_check.stderr);
 
-    var server = try startServer(allocator, &[_][]const u8{ "go", "run", "templates/quickstart-go.go" }, 8080, "Go Template");
+    // Not `go run`: it starts the server as a child, which outlives stopServer.
+    const server_path = ".zig-cache/quickstart-go";
+    const go_build = try std.process.Child.run(.{
+        .allocator = allocator,
+        .argv = &[_][]const u8{ "go", "build", "-o", server_path, "templates/quickstart-go.go" },
+    });
+    defer allocator.free(go_build.stdout);
+    defer allocator.free(go_build.stderr);
+    try testing.expectEqualStrings("", go_build.stderr);
+
+    var server = try startServer(allocator, &[_][]const u8{server_path}, 8080, "Go Template");
     defer stopServer(&server);
 
     try runTemplateTests(allocator, "Go Template");
