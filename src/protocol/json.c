@@ -192,12 +192,24 @@ static void read_hook_specific_output(yyjson_val *specific,
   // PreToolUse
   read_decisions(specific, "permissionDecision", "permissionDecisionReason",
                  reading);
-  // PermissionRequest
-  yyjson_val *permission = yyjson_obj_get(specific, "decision");
-  read_decisions(permission, "behavior", "message", reading);
-  if ((!is_missing(specific) && !yyjson_is_obj(specific)) ||
-      (!is_missing(permission) && !yyjson_is_obj(permission))) {
+  if (!is_missing(specific) && !yyjson_is_obj(specific)) {
     reading->understood = false;
+  }
+
+  // PermissionRequest
+  size_t permissions = 0;
+  yyjson_obj_iter iter;
+  yyjson_obj_iter_init(specific, &iter);
+  for (yyjson_val *key; (key = yyjson_obj_iter_next(&iter)) != NULL;) {
+    yyjson_val *value = yyjson_obj_iter_get_val(key);
+    if (yyjson_equals_str(key, "decision")) {
+      read_decisions(value, "behavior", "message", reading);
+      if ((!is_missing(value) && !yyjson_is_obj(value)) || ++permissions > 1) {
+        reading->understood = false;
+      }
+    } else if (yyjson_equals_str(key, "behavior") && !is_missing(value)) {
+      reading->understood = false;  // It belongs in decision.
+    }
   }
 }
 
@@ -220,7 +232,8 @@ static void read_answer(yyjson_val *root, reading_t *reading) {
         reading->understood = false;
       }
       continues++;
-    } else if (yyjson_equals_str(key, "permissionDecision") &&
+    } else if ((yyjson_equals_str(key, "permissionDecision") ||
+                yyjson_equals_str(key, "behavior")) &&
                !is_missing(value)) {
       reading->understood = false;  // It belongs in hookSpecificOutput.
     }

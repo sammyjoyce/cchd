@@ -88,9 +88,9 @@ Control flow stays with your server - you can batch decisions, check against pol
 | `"permissionDecision": "ask"` in `hookSpecificOutput` | 0 | Claude Code asks you first. With `claude -p` nobody can answer, so it doesn't run. |
 | `"continue": false` | 2 | It doesn't run, and Claude ends its turn. |
 | `"decision": "modify"` | 0 | **It runs unchanged.** cchd prints `modified_data`, but Claude Code doesn't read it. |
-| Nothing usable: no server, another HTTP status, invalid JSON, a decision that is unknown, in the wrong place, of the wrong type or there twice | 2 | It doesn't run. With `--fail-open` the exit code is 0 and it runs. |
+| Nothing usable: no server, another HTTP status, invalid JSON, a decision that is unknown, of the wrong type or there twice, or `permissionDecision` or `behavior` at the top level of the answer | 2 | It doesn't run. With `--fail-open` the exit code is 0 and it runs. |
 
-If an answer contains several decisions, the strictest one counts. A clear block always counts, also next to a mistake or with another HTTP status. cchd doesn't pass on other fields, such as `additionalContext` or `updatedInput`.
+If an answer contains several decisions, the strictest one counts. A clear block always counts, also next to a mistake or with another HTTP status. cchd doesn't look for a decision in any other field, and it doesn't pass on other fields, such as `additionalContext` or `updatedInput`.
 
 What blocking means depends on the event. After `PostToolUse` the tool has already run, so Claude only reads the reason. On `Stop` and `SubagentStop` it makes Claude keep working. Events such as `Notification` and `SessionStart` can't be blocked. [Claude Code's documentation](https://code.claude.com/docs/en/hooks#exit-code-2-behavior-per-event) has the full list.
 

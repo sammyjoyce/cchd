@@ -360,6 +360,10 @@ test "a decision in the wrong place or form is no usable answer" {
         ,
         \\{"permissionDecision":"deny","permissionDecisionReason":"not here"}
         ,
+        \\{"behavior":"deny","message":"not here"}
+        ,
+        \\{"hookSpecificOutput":{"behavior":"deny","message":"not here"}}
+        ,
         \\{"decision":"allow","permissionDecision":"deny"}
         ,
         \\{"continue":"false"}
@@ -393,6 +397,8 @@ test "a clear block counts next to a mistake, also with --fail-open" {
         \\{"hookSpecificOutput":{"permissionDecision":"allow","permissionDecision":"deny"}}
         ,
         \\{"hookSpecificOutput":{"permissionDecision":"allow"},"hookSpecificOutput":{"permissionDecision":"deny"}}
+        ,
+        \\{"hookSpecificOutput":{"decision":{"behavior":"allow"},"decision":{"behavior":"deny"}}}
         ,
         \\{"decision":"block","continue":"true"}
         ,
