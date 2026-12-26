@@ -1,5 +1,8 @@
 # Claude Code Hooks Dispatcher
 
+> [!WARNING]
+> **cchd is no longer maintained, and "block" doesn't block in any published version.** Claude Code runs the tool call even when your server answers "block". Don't use cchd as a guard.
+
 [![CI](https://github.com/sammyjoyce/cchd/actions/workflows/ci.yaml/badge.svg)](https://github.com/sammyjoyce/cchd/actions/workflows/ci.yaml)
 [![Release](https://img.shields.io/github/v/release/sammyjoyce/cchd)](https://github.com/sammyjoyce/cchd/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -12,11 +15,11 @@ A lightweight bridge between Claude Code hooks and local or remote servers.
 
 ## Why
 
-Claude Hooks Dispatcher (cchd) is a simple, fast dispatcher that transforms Claude events into a clean protocol, queries your server, and enforces decisions with precision. We built this because Claude Code's hook system needs a reliable bridge to custom security policies, and existing solutions were either too complex or too slow for production use.
+Claude Hooks Dispatcher (cchd) transforms Claude Code hook events into a common protocol and sends them to your server for a decision. We built this because Claude Code's hook system needs a reliable bridge to custom security policies, and existing solutions were either too complex or too slow for production use.
 
 ## Installation
 
-> **v0.2.1 isn't released yet.** This README describes it, but the quick install still gives you v0.2.0, and v0.2.0 doesn't block: Claude Code runs the tool call even when your server answers "block". Until v0.2.1 is out, [build from source](#manual-build-from-source).
+> The quick install gives you v0.2.0, the last release. The rest of this README describes the newer code on `main`, which was never released.
 
 ### Quick Install (Recommended)
 
